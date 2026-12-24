@@ -1,22 +1,22 @@
-# Sublime MCP for Windows
+# sublime-mcp
 
-Connect Sublime Text and Sublime Merge to an MCP client over stdio. Read an unsaved selection, inspect branch history and preview a checkout before switching branches.
+AI development companion for the entire Sublime Ecosystem
 
-## Tools
+Connect Sublime Text, Sublime Merge and Git to an MCP client over stdio.
+Preview edits in a read-only diff tab, check unsaved buffers before changing
+branches, and resolve individual merge conflicts with a recoverable backup.
 
-| Tool | Purpose |
-| --- | --- |
-| editor_tabs, editor_open | Find projects and tabs or jump to a line |
-| editor_read, editor_replace | Read selections and edit a specific buffer revision |
-| editor_command | Run an allowlisted editor action |
-| merge_open | Open a repository, file history, blame or search in Sublime Merge |
-| git_review | Inspect status, diffs, branches, conflicts and the reflog or fetch origin |
-| safe_checkout | Preview tracking, ahead and behind counts, then optionally switch |
-| git_change | Stage a file, resolve a merge file by side, commit, push or fast-forward |
+**Early release.** Tested on Windows with Python 3.13, Git, Sublime Text 4
+and Sublime Merge. macOS and Linux setup is experimental.
 
-## Quick start
+## Install
 
-Use a trusted checkout on Windows with Git, Python 3.13, Sublime Text 4 and Sublime Merge. Open Sublime Text once before installing the plugin. From the project directory in PowerShell run
+Clone this repository and open a terminal at its root. Open Sublime Text once
+to create its user package directory. The examples register the server with
+Codex CLI. Other MCP clients can run the absolute virtual environment Python
+executable with the absolute path to server.py as its only argument.
+
+### Windows PowerShell
 
 ```powershell
 py -3.13 -m venv .venv
@@ -25,20 +25,75 @@ Copy-Item SublimeCodexBridge.py "$env:APPDATA/Sublime Text/Packages/User/"
 codex mcp add sublime -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
 ```
 
-Codex starts server.py via stdio using the project Python 3.13 virtual environment. No listening port. Restart Codex after registration. Run .venv\Scripts\python test_server.py for disposable Git tests. Set $env:SUBLIME_MCP_LIVE="1" with Sublime Text running for the live MCP test.
+### macOS and Linux
 
-## Examples
+```sh
+python3.13 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+case "$(uname)" in
+  Darwin) user_dir="$HOME/Library/Application Support/Sublime Text/Packages/User" ;;
+  Linux) user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sublime-text/Packages/User" ;;
+esac
+cp SublimeCodexBridge.py "$user_dir/"
+codex mcp add sublime -- "$PWD/.venv/bin/python" "$PWD/server.py"
+```
 
-- List Sublime Text tabs and read my current selection.
-- Open my project in Sublime Merge and review the current diff.
-- Preview safe_checkout for feature/demo in my project, then apply if clean and compatible.
+For portable installations, use Preferences > Browse Packages and copy the
+plugin into User. Ensure git and smerge are on the MCP client's PATH.
+Restart the client and keep Sublime Text running. Try "List my Sublime tabs."
 
-Supply absolute repository paths. Search targets the active Merge window. Open the repository first. Editor offsets are zero based. Re-read after every edit. Diagnostic regions depend on the editor plugin keys. Edits stay unsaved. Git sees disk contents only, so save editor changes before switching. Preview fetches the named origin ref. Apply refuses untracked files too. Resolve ours/theirs only during a merge. Commit includes all staged files.
+## Example workflows
 
-## Installation and trust
+* "Compare my local feature/demo to origin. Explain anything that would block checkout."
+* "Find the definition of this symbol and its matches in tracked files."
+* "Preview a change to the selected code. Wait for me to review the diff before applying."
+* "List merge conflicts, explain both sides of each hunk, and propose choices before writing."
 
-Use only with trusted projects. Tools run with your account permissions. The bridge polls a per-user directory under LOCALAPPDATA and trusts local processes with write access there. It can read unsaved buffers. Remove the bridge when no longer needed.
+| Tools | What they do |
+| --- | --- |
+| editor_tabs, editor_open | Inspect projects, open files at one-based line numbers |
+| editor_read, editor_replace | Read selections and edit unsaved text by view ID, revision and zero-based offsets |
+| editor_command | Run a limited set of editing actions |
+| preview_edit | Show a unified diff for buffers up to 500,000 characters |
+| symbols, references | Look up indexed definitions and find literal whole-word matches, including comments |
+| project_info | Summarize tracked files, manifests and direct root dependencies from Python and npm metadata |
+| merge_open | Open a repo, history or blame in Sublime Merge. Search uses the current Merge window |
+| git_review | Inspect status, diffs, branches, conflicts and reflog, or fetch origin |
+| safe_checkout | Fetch a named branch, preview divergence and optionally switch with upstream tracking |
+| worktrees | List worktrees or add an existing local branch in a new directory |
+| conflict_hunks | Review UTF-8 merge markers and choose ours, theirs or both per hunk |
+| git_change | Stage one file, choose one side of a merge file, commit staged changes, push or fast-forward |
 
-To uninstall, run codex mcp remove sublime and remove SublimeCodexBridge.py from Sublime Text Packages/User.
+## Review and recovery
 
+Use absolute repository paths. Checkout preview refreshes the remote ref.
+Apply refuses dirty worktrees (including untracked files), unsaved buffers in
+the repository, dirty untitled tabs, divergent history and mismatched upstreams.
+The editor bridge must respond. Other Git clients can still change the checkout.
 
+A preview does not enforce approval. Configure client confirmation for writes.
+Read the buffer again after editing. Save manually before staging.
+For per-hunk edits pass the review hash and a choice for every hunk in order.
+Inspect and stage separately. Whole-file ours/theirs stages immediately.
+
+Before checkout, merge-file replacement and commits with an existing HEAD,
+the server records a local ref under refs/sublime-mcp/recovery/. These refs
+preserve committed history only. Conflict edits also copy the original file
+under the Git directory in sublime-mcp/. Inspect the returned backup and copy it
+back manually if needed. Backups persist until you remove them. List refs with
+`git for-each-ref refs/sublime-mcp/recovery/`.
+
+## Trust and testing
+
+Use trusted projects and MCP clients. Tools run with your account permissions,
+including normal Git hooks. File paths are not sandboxed. The plugin uses local
+request files in %LOCALAPPDATA%/SublimeCodexBridge or ~/.cache/SublimeCodexBridge
+and trusts processes with write access there. Buffer text and Git output can
+reach your client, so avoid sharing secrets. No HTTP listener is required.
+
+Activate the virtual environment and run `python -m unittest -v`. Set
+`SUBLIME_MCP_LIVE=1` with Sublime Text running to include the live MCP test.
+Git tests use disposable repositories.
+
+To uninstall, run `codex mcp remove sublime` and remove SublimeCodexBridge.py
+from Packages/User.

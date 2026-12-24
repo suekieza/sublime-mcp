@@ -5,7 +5,7 @@ import glob
 import sublime
 import sublime_plugin
 
-folder = os.path.join(os.environ['LOCALAPPDATA'], 'SublimeCodexBridge')
+folder = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~/.cache'), 'SublimeCodexBridge')
 running = False
 
 
@@ -31,6 +31,19 @@ def handle(q):
         raise ValueError('No matching editor view')
     if v.is_loading():
         raise ValueError('View still loading. Retry.')
+    if op == 'symbols':
+        query = q['query']
+        return dict(buffer=[dict(name=name, offset=r.begin(), line=v.rowcol(r.begin())[0]+1)
+                            for r, name in v.symbols() if query.lower() in name.lower()][:200],
+                    definitions=v.window().lookup_symbol_in_index(query)[:100] if query else [])
+    if op == 'preview':
+        review = v.window().new_file()
+        review.set_scratch(True)
+        review.set_name('MCP proposed changes')
+        review.set_syntax_file('Packages/Diff/Diff.sublime-syntax')
+        review.run_command('append', {'characters': q['diff'], 'scroll_to_end': False})
+        review.set_read_only(True)
+        return dict(id=review.id(), source=v.id())
     if op == 'replace':
         if v.change_count() != q['revision'] or v.is_read_only():
             raise ValueError('Changed or read-only buffer. Read again.')
