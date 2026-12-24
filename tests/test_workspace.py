@@ -3,8 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 
 
-import workspace
-from server import git
+from sublime_mcp import workspace
+from sublime_mcp.server import git
 
 
 class Tools:

@@ -3,8 +3,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import server
-import workspace
+from sublime_mcp import server
+from sublime_mcp import workspace
 
 
 class Repo:

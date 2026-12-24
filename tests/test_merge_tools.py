@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from merge_tools import Repo
+from sublime_mcp.merge_tools import Repo
 
 
 class Operations(unittest.TestCase):
@@ -15,7 +15,7 @@ class Operations(unittest.TestCase):
         self.origin.git("clone", ".", "work")
         self.r = Repo(Path(d.name) / "work")
         self.git = self.r.git
-        bridge = patch("server.bridge", return_value=[])
+        bridge = patch("sublime_mcp.server.bridge", return_value=[])
         self.bridge = bridge.start()
         self.addCleanup(bridge.stop)
 

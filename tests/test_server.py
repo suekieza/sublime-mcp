@@ -1,19 +1,19 @@
 import asyncio
 import os
 from unittest.mock import patch
-import workspace
+from sublime_mcp import workspace
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-import server
-from server import git, safe_checkout
+from sublime_mcp import server
+from sublime_mcp.server import git, safe_checkout
 
 
 class Tests(unittest.TestCase):
-    @patch("server.bridge", return_value=[])
+    @patch("sublime_mcp.server.bridge", return_value=[])
     def test_checkout(self, bridge):
         with tempfile.TemporaryDirectory() as d:
             source, local = Path(d) / "origin", Path(d) / "work"
@@ -66,7 +66,7 @@ class Tests(unittest.TestCase):
     def test_live(self):
         async def smoke(repo):
             params = StdioServerParameters(
-                command=sys.executable, args=[str(Path(server.__file__).resolve())]
+                command=sys.executable, args=[str(Path(server.__file__).resolve().parents[1] / "server.py")]
             )
             async with stdio_client(params) as (r, w):
                 async with ClientSession(r, w) as c:

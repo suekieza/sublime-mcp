@@ -1,4 +1,4 @@
-﻿import json
+import json
 import os
 import subprocess
 import sublime
@@ -46,10 +46,11 @@ class StudioAssistantCommand(sublime_plugin.WindowCommand):
         def worker(payload):
             try:
                 root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
-                cmd = [os.path.join(root, ".venv", "Scripts", "python.exe"),
+                interpreter = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+                cmd = [os.path.join(root, ".venv", interpreter),
                        os.path.join(root, "assistant.py"), "--ask"]
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.PIPE, creationflags=0x08000000)
+                                        stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 out, err = proc.communicate(json.dumps(payload).encode("utf-8"))
                 answer = (out or err).decode("utf-8", "replace")
             except Exception as exc:

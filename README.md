@@ -11,19 +11,48 @@ and Sublime Merge. macOS and Linux setup is experimental.
 
 ## Install
 
-Clone this repository and open a terminal at its root. Open Sublime Text once
-to create its user package directory. The examples register the server with
-Codex CLI. Other MCP clients can run the absolute virtual environment Python
-executable with the absolute path to server.py as its only argument.
+### Windows
 
-### Windows PowerShell
+Install Git for Windows, Sublime Text 4, Sublime Merge and the Codex CLI
+with codex.exe on PATH or in its standard per-user location. Open both
+Sublime apps once, then close them. Clone the repo or extract the ZIP into
+a permanent writable folder. Double-click **Install-Assistant.cmd**, select
+**Install** and follow the Codex sign-in prompt. Restart both apps and
+use Ctrl+Alt+Space. Each user signs in with their own account.
+
+If Python 3.13 is missing, the launcher offers a per-user installation
+through WinGet. Otherwise install Python 3.13 with pip and Tcl/Tk from
+python.org. The installer creates a private .venv, installs pinned packages
+with pip, configures both plugins and the bridge, and registers the sublime
+MCP server. No global pip packages are needed.
+
+Run the launcher again to choose an operation or use the command line.
+
+| Command | Result |
+| --- | --- |
+| `.\Install-Assistant.cmd install` | Set up this checkout for the current Windows user. |
+| `.\Install-Assistant.cmd update` | Apply files and pinned dependencies from this checkout after pulling updates. |
+| `.\Install-Assistant.cmd repair` | Reinstall packages, restore missing files and check registration. Close the companion and stop active MCP sessions first. |
+| `.\Install-Assistant.cmd diagnostics` | Check Git, Python, packages, sign-in, plugin files and MCP configuration without installing. |
+| `.\Install-Assistant.cmd uninstall` | Remove unchanged installer-owned files and the registration it created. Keep existing files, local edits, the checkout, .venv and login. |
+
+Ownership is recorded under %APPDATA%/StudioAssistant/install.json.
+The installer preserves conflicting files and unrelated registrations.
+Back up customizations before resolving a conflict. Standard Windows package
+directories are required. Portable Sublime installations need manual setup.
+
+For offline pip installation, place matching wheels in a **wheelhouse**
+directory next to the launcher. When present, this directory is the only
+pip source. On a connected Windows PC with the same Python version and
+architecture, prepare it with the following command.
 
 ```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item SublimeCodexBridge.py "$env:APPDATA/Sublime Text/Packages/User/"
-codex mcp add sublime -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
+py -3.13 -m pip download --only-binary=:all: -r requirements.txt -d wheelhouse
 ```
+
+Distribute the source and wheels together. Exclude .venv, build, .git,
+personal settings and credentials. Python bootstrap, Codex sign-in and AI
+features still need network access unless already provisioned locally.
 
 ### macOS and Linux
 
@@ -34,7 +63,7 @@ case "$(uname)" in
   Darwin) user_dir="$HOME/Library/Application Support/Sublime Text/Packages/User" ;;
   Linux) user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sublime-text/Packages/User" ;;
 esac
-cp SublimeCodexBridge.py "$user_dir/"
+cp plugins/sublime_text/SublimeCodexBridge.py "$user_dir/"
 codex mcp add sublime -- "$PWD/.venv/bin/python" "$PWD/server.py"
 ```
 
@@ -83,6 +112,24 @@ under the Git directory in sublime-mcp/. Inspect the returned backup and copy it
 back manually if needed. Backups persist until you remove them. List refs with
 `git for-each-ref refs/sublime-mcp/recovery/`.
 
+## Repository layout
+
+| Location | Purpose |
+| --- | --- |
+| `sublime_mcp/` | MCP server, workspace tools, Merge companion and Git operations |
+| `plugins/sublime_text/` | Sublime Text bridge and chat plugin copied during setup |
+| `scripts/` | Installer and release builder |
+| `tests/` | Automated tests and optional live integration checks |
+| `build/` | Generated archives and logs, excluded from Git |
+
+Keep `assistant.py` and `server.py` at the root. Installed commands refer
+to these launchers by absolute path. The implementation lives in the
+Python package. The installer generates Merge commands and shortcuts.
+
+Run `python scripts/build_release.py` for a source ZIP. To include offline
+dependencies, prepare the Windows x64 wheels as described above and run
+`python scripts/build_release.py --wheelhouse wheelhouse`.
+
 ## Trust and testing
 
 Use trusted projects and MCP clients. Tools run with your account permissions,
@@ -95,16 +142,12 @@ Activate the virtual environment and run `python -m unittest -v`. Set
 `SUBLIME_MCP_LIVE=1` with Sublime Text running to include the live MCP test.
 Git tests use disposable repositories.
 
-To uninstall, run `codex mcp remove sublime` and remove SublimeCodexBridge.py
-from Packages/User.
+For manual installations only, remove the registration with
+`codex mcp remove sublime` and remove SublimeCodexBridge.py from Packages/User.
 
 ## Windows assistant
 
-After the Windows setup above, run Install-Assistant.cmd from Explorer.
-Keep the checkout and virtual environment in place. The installer creates
-StudioAssistant under each application's Packages directory and checks
-Codex CLI sign-in. Restart both applications after installation.
-
+Keep the installed checkout and virtual environment in place.
 Use Ctrl+Alt+Space or search for Codex in the command palette.
 In Text, submit a prompt with Enter. The shortcut hides a visible answer
 panel. Press again for a follow-up. Use /clear to reset the current
@@ -118,9 +161,6 @@ window. Ask uses the checkout as context. Status, Diff, Staged and Log
 run locally. Safe pull requires confirmation and the running Text bridge.
 It fetches origin and uses the existing safe_checkout checks and recovery
 ref. It can set an upstream if none exists. Close the window to reset chat.
-
-To uninstall, remove only the StudioAssistant package from each application
-via Preferences > Browse Packages. The original bridge stays in User.
 
 ### Merge companion tools
 

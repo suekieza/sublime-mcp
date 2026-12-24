@@ -6,9 +6,9 @@ from unittest.mock import patch
 import subprocess
 import sys
 import tomllib
-import assistant
-import install_assistant
-import server
+from sublime_mcp import assistant
+from scripts import install_assistant
+from sublime_mcp import server
 
 
 class AssistantTests(unittest.TestCase):
@@ -47,7 +47,7 @@ from mcp.client.stdio import stdio_client
 class ToolTests(unittest.TestCase):
     def test_review(self):
         async def check(repo):
-            params = StdioServerParameters(command=sys.executable, args=["assistant_mcp.py", repo])
+            params = StdioServerParameters(command=sys.executable, args=["assistant.py", "--review-mcp", repo])
             async with stdio_client(params) as (reader, writer):
                 async with ClientSession(reader, writer) as client:
                     await client.initialize()
@@ -105,7 +105,7 @@ class BranchTests(unittest.TestCase):
 class DraftTests(unittest.TestCase):
     def test_large_single_request(self):
         text = "a" * 30000 + "last change"
-        with patch("assistant.ask", return_value="draft") as ask:
+        with patch("sublime_mcp.assistant.ask", return_value="draft") as ask:
             assistant.commit_draft(".", text, list(assistant.diff_pages(text)), lambda _: None)
             self.assertEqual(ask.call_args.args[3], text)
 
@@ -115,7 +115,7 @@ class DraftTests(unittest.TestCase):
         def reply(repo, prompt, history, context):
             calls.append(context)
             return "summary" + str(len(calls))
-        with patch("assistant.ask", side_effect=reply):
+        with patch("sublime_mcp.assistant.ask", side_effect=reply):
             pages = list(assistant.diff_pages(text))
             assistant.commit_draft(".", text, pages, lambda _: None)
             self.assertEqual("".join(calls[:-1]), text)

@@ -1,0 +1,26 @@
+name: Clean installs
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/desktop-installs']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install Codex CLI
+        run: npm install -g @openai/codex
+      - name: Test clean profile and Git operations
+        run: python scripts/check_install.py
