@@ -18,12 +18,13 @@ Connect Sublime Text and Sublime Merge to an MCP client over stdio. Read an unsa
 
 Use a trusted checkout on Windows with Git, Python 3.13, Sublime Text 4 and Sublime Merge. Open Sublime Text once before installing the plugin. From the project directory in PowerShell run
 
-`powershell
+```powershell
 py -3.13 -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item SublimeCodexBridge.py "$env:APPDATA/Sublime Text/Packages/User/"
 codex mcp add sublime -- "$PWD\.venv\Scripts\python.exe" "$PWD\server.py"
-``n
+```
+
 Codex starts server.py via stdio using the project Python 3.13 virtual environment. No listening port. Restart Codex after registration. Run .venv\Scripts\python test_server.py for disposable Git tests. Set $env:SUBLIME_MCP_LIVE="1" with Sublime Text running for the live MCP test.
 
 ## Examples
