@@ -97,3 +97,50 @@ Git tests use disposable repositories.
 
 To uninstall, run `codex mcp remove sublime` and remove SublimeCodexBridge.py
 from Packages/User.
+
+## Windows assistant
+
+After the Windows setup above, run Install-Assistant.cmd from Explorer.
+Keep the checkout and virtual environment in place. The installer creates
+StudioAssistant under each application's Packages directory and checks
+Codex CLI sign-in. Restart both applications after installation.
+
+Use Ctrl+Alt+Space or search for Codex in the command palette.
+In Text, submit a prompt with Enter. The shortcut hides a visible answer
+panel. Press again for a follow-up. Use /clear to reset the current
+repository's chat. The first selection (up to 15,000 characters), path,
+question and recent conversation are sent to Codex. Avoid sensitive text.
+Saved files can be inspected in read-only mode. Chat uses a separate
+ephemeral CLI request per turn with a scoped MCP review tool.
+
+In Merge, open a trusted Git checkout first. The shortcut starts a floating
+window. Ask uses the checkout as context. Status, Diff, Staged and Log
+run locally. Safe pull requires confirmation and the running Text bridge.
+It fetches origin and uses the existing safe_checkout checks and recovery
+ref. It can set an upstream if none exists. Close the window to reset chat.
+
+To uninstall, remove only the StudioAssistant package from each application
+via Preferences > Browse Packages. The original bridge stays in User.
+
+### Merge companion tools
+
+Close and reopen the companion after updating. The badge refreshes on launch
+and after actions. Green means clean and synchronized, amber means pending
+changes or an unavailable comparison, and red means divergence or conflicts.
+Fetch origin refreshes origin refs. Other remotes use cached refs.
+
+- Checkout switches a local branch or fetches and fast-forwards an origin
+  branch. Keep Sublime Text and the bridge running for checkout and stash
+  changes. Unsaved buffers can block these operations.
+- Compare shows file changes from the first branch tip to the second.
+- Stashes saves tracked and untracked changes, excluding ignored files.
+  Restore applies the index and working tree and keeps the stash, including
+  after conflicts. Resolve conflicts before retrying.
+- Recovery lists saved refs and recent reflog entries. Inspect a commit or
+  create a new branch at it. Use Checkout to switch to the recovered branch.
+- Pre-push checks the current upstream and outgoing net changes locally for
+  whitespace, conflict markers and suspicious filenames. It does not push,
+  run tests, or check all commits for sensitive content.
+- Commit draft previews staged changes. Generate draft sends the preview
+  to Codex. Large diffs are previewed in pages and summarized in multiple
+  requests before drafting a single message. It does not create a commit.
