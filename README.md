@@ -188,8 +188,26 @@ To refresh just the Text plugin on an existing installation, run
 `scripts/Update-Sublime-Text.cmd` on Windows or
 `sh Install-Assistant.sh update-text` on macOS and Linux.
 
-Saved files can be inspected in read-only mode. Chat uses a separate
-ephemeral CLI request per turn with a scoped MCP review tool.
+### Reviewing proposed edits
+
+The panel starts in **Read-only**. Click **Edit with approval** to change
+mode for the attached source. Selecting a new attachment resets the mode.
+In edit mode, type a request and click **Propose edits**, or use Refactor.
+Explain and Review still answer without proposing edits.
+
+One selection limits proposed changes to that text. With no selection the
+entire current buffer is supplied, including unsaved changes. Multiple
+selections require narrowing to a single region before editing.
+
+1. Inspect each diff and choose **Approve** or **Skip**. Neither changes the buffer.
+2. Check the combined diff and choose **Apply approved**. Confirm the target file.
+3. Use Undo in the source tab to reverse the batch. Save normally when ready.
+
+**Discard all** cancels the preview. Any intervening edit, rename or closed
+source invalidates it. The CLI still uses its read-only sandbox. The plugin
+applies only approved literal replacements in one Sublime Text command.
+It never invokes Save, Git staging or commit. Your editor's auto-save
+preferences still apply.
 
 In Merge, open a trusted Git checkout first. The shortcut starts a floating
 window. Ask uses the checkout as context. Status, Diff, Staged and Log

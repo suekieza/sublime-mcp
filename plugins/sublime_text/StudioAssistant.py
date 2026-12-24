@@ -1,4 +1,5 @@
 """Native Sublime Text chat groups. The external Python process runs Codex."""
+import difflib
 import html
 import json
 import os
@@ -80,7 +81,8 @@ def replace(view, text):
 
 class StudioChatWriteCommand(sublime_plugin.TextCommand):
     def run(self, edit, text):
-        self.view.replace(edit, sublime.Region(0, self.view.size()), text)
+        if self.view.settings().get("studio_chat"):
+            self.view.replace(edit, sublime.Region(0, self.view.size()), text)
 
 
 def history_for(messages, budget=12000):
@@ -185,6 +187,115 @@ def cancel(session):
         threading.Thread(target=job.terminate, daemon=True).start()
 
 
+
+
+def parse_edits(original, answer):
+    """Resolve unique, literal matches against the original scope, never a guessed location."""
+    try:
+        data = json.loads(answer)
+        if set(data) != {"summary", "edits"} or not isinstance(data["summary"], str):
+            raise ValueError()
+        if not isinstance(data["edits"], list):
+            raise ValueError()
+        changes = []
+        for item in data["edits"]:
+            if set(item) != {"old", "new"}:
+                raise ValueError()
+            old, new = item["old"], item["new"]
+            if not isinstance(old, str) or not isinstance(new, str) or "\x00" in new or "\r" in new:
+                raise ValueError()
+            new.encode("utf8")
+            start = original.find(old)
+            if (not old and original) or start < 0 or original.find(old, start+1) >= 0:
+                raise ValueError()
+            if old != new:
+                changes.append((start, start + len(old), new))
+        changes.sort()
+        for left, right in zip(changes, changes[1:]):
+            if left[1] > right[0] or left[0] == right[0]:
+                raise ValueError()
+        return data["summary"], changes
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Could not match the proposed edits exactly. Nothing changed. Try a narrower selection.")
+
+
+def edited(text, changes):
+    for start, end, new in reversed(changes):
+        text = text[:start] + new + text[end:]
+    return text
+
+
+def preview_diff(before, after, name):
+    lines = difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                 "Original / " + name, "Proposed / " + name)
+    return "".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n"
+                   for line in lines)
+
+
+class Proposal:
+    def __init__(self, view):
+        if not view or view.is_read_only() or view.settings().get("studio_chat") is True:
+            raise ValueError("Attach an editable source file first.")
+        selections = [r for r in view.sel() if not r.empty()]
+        if len(selections) > 1:
+            raise ValueError("For edits, select one region or clear all selections to use the whole file.")
+        self.view = view
+        self.file = view.file_name()
+        self.revision = view.change_count()
+        self.before = contents(view)
+        self.offset = selections[0].begin() if selections else 0
+        self.scope = view.substr(selections[0]) if selections else self.before
+        self.name = self.file or "Untitled"
+        self.target = self.name
+        if selections:
+            self.target += " (selection starting at line {})".format(view.rowcol(self.offset)[0]+1)
+        self.index = 0
+        self.accepted = []
+        self.changes = []
+        self.applied = False
+
+    def valid(self, window):
+        view = self.view
+        return (view.is_valid() and view.window() == window and not view.is_read_only()
+                and view.file_name() == self.file and view.change_count() == self.revision
+                and contents(view) == self.before)
+
+    def load(self, answer):
+        summary, matches = parse_edits(self.scope, answer)
+        self.changes = [(a + self.offset, b + self.offset, text) for a, b, text in matches]
+        return summary
+
+    def pending(self):
+        return self.index < len(self.changes)
+
+    def preview(self):
+        shown = [self.changes[self.index]] if self.pending() else self.accepted
+        return preview_diff(self.before, edited(self.before, shown), self.name)
+
+    def choose(self, approve):
+        if approve:
+            self.accepted.append(self.changes[self.index])
+        self.index += 1
+
+
+class StudioApplyApprovedCommand(sublime_plugin.TextCommand):
+    """The request cannot supply a path, range or replacement to this command."""
+    def run(self, edit):
+        window = self.view.window()
+        pane = panes.get(window.id()) if window else None
+        proposal = pane.authorized if pane else None
+        if not proposal:
+            return
+        pane.authorized = None
+        if (proposal is not pane.proposal or proposal.view != self.view or not pane.edit_mode
+                or proposal.pending() or not proposal.accepted or not proposal.valid(window)):
+            return
+        for start, end, text in reversed(proposal.accepted):
+            self.view.replace(edit, sublime.Region(start, end), text)
+        proposal.applied = True
+
+
+
 class Chat:
     def __init__(self, window, source):
         self.window = window
@@ -194,6 +305,9 @@ class Chat:
         self.session = None
         self.views = []
         self.closed = False
+        self.edit_mode = False
+        self.proposal = None
+        self.authorized = None
 
     def create(self, name):
         group = len(self.original["cells"]) + len(self.views)
@@ -222,6 +336,10 @@ class Chat:
         self.attach(self.source)
 
     def attach(self, source):
+        if self.proposal or (self.session and self.session["busy"]):
+            sublime.status_message("Finish or discard the current request before changing the attachment.")
+            return
+        self.edit_mode = False
         self.source = source
         self.repo, self.title, self.context = source_context(self.window, source)
         self.had_selection = "\nSelection starting at line " in self.context
@@ -250,30 +368,103 @@ class Chat:
             body = ("# Assistant\n\nAsk a question below or choose a shortcut.\n\n"
                     "Select code in the editor and press **Ctrl+Alt+Space** to attach it.\n\n"
                     "Enter adds a line. **Ctrl+Enter** sends your message.\n\n"
-                    "Suggestions are read-only. Your files stay unchanged.")
+                    "Choose Edit with approval to review proposed changes before applying them.")
         if self.session["busy"]:
             body += "\n\n*Thinking…*"
+        if self.proposal:
+            body = self.proposal.preview()
+        syntax = "Packages/Diff/Diff.sublime-syntax" if self.proposal else "Packages/Markdown/Markdown.sublime-syntax"
+        if self.log.settings().get("syntax") != syntax:
+            self.log.set_syntax_file(syntax)
         replace(self.log, body + "\n")
-        if messages and not self.session["busy"]:
+        if self.proposal:
+            self.log.show(0)
+        elif messages and not self.session["busy"]:
             self.log.show(max(0, len(body) - len(messages[-1][1]) - len(messages[-1][0]) - 5))
         else:
             self.log.show(self.log.size() if messages else 0)
         links = ["Explain", "Review", "Refactor", "Copy", "New", "Close"]
         toolbar = "".join('<a href="{0}">{1}</a> '.format(name, {"Copy": "Copy reply", "New": "New chat"}.get(name, name)) for name in links)
         send = '<a href="Stop">Stop</a>' if self.session["busy"] else '<a class="send" href="Send">Send ↗</a>'
+        mode = ("<b>Edit with approval</b> &nbsp; <a href='Mode'>Read-only</a>" if self.edit_mode else
+                "<b>Read-only</b> &nbsp; <a href='Mode'>Edit with approval</a>")
+        if self.proposal:
+            item = self.proposal
+            if item.pending():
+                mode = "Change {} of {} | {} approved".format(item.index+1, len(item.changes), len(item.accepted))
+                send = '<a class="send" href="Approve">Approve</a> <a href="Skip">Skip</a>'
+            else:
+                mode = "Final diff | {} approved".format(len(item.accepted))
+                send = '<a class="send" href="Apply">Apply approved</a>'
+            toolbar = '<a href="Discard">Discard all</a>'
+        elif self.edit_mode and not self.session["busy"]:
+            send = '<a class="send" href="Send">Propose edits</a>'
         markup = ("""<body id="studio"><style>
             #studio { padding: 0.4rem 0 0.7rem; }
             a { color: var(--bluish); text-decoration: none; padding-right: 0.55rem; }
             .send { background-color: var(--greenish); color: var(--background);
                     border-radius: 0.3rem; padding: 0.15rem 0.5rem; }
             div { padding: 0.25rem 0; }
-            </style><div>""" + send + " &nbsp; " + html.escape(self.title) +
+            </style><div>""" + mode + "</div><div>" + send + " &nbsp; " + html.escape(self.title) +
             "</div><div>" + toolbar + "</div></body>")
         self.controls.update([sublime.Phantom(sublime.Region(0), markup, sublime.LAYOUT_BLOCK, self.click)])
         self.prompt.set_status("studio_chat", "Ctrl+Enter to send   ·   Enter for a new line")
 
+    def dismiss(self, message):
+        self.proposal = None
+        self.authorized = None
+        self.session["messages"].append(("Status", message))
+        trim(self.session)
+        self.render()
+
+    def decide(self, action):
+        proposal = self.proposal
+        if not proposal:
+            return
+        if action == "Discard":
+            self.dismiss("Proposal discarded. Nothing changed.")
+            return
+        if not proposal.valid(self.window):
+            self.dismiss("Source changed or closed. Nothing applied. Request a new proposal.")
+            return
+        if action in ("Approve", "Skip") and proposal.pending():
+            proposal.choose(action == "Approve")
+            if not proposal.pending() and not proposal.accepted:
+                self.dismiss("All changes skipped.")
+            else:
+                self.render()
+            return
+        if action != "Apply" or proposal.pending() or not proposal.accepted:
+            return
+        if not sublime.ok_cancel_dialog("Apply {} approved change(s) to {}?\nAssistant will not run Save.".format(
+                len(proposal.accepted), proposal.target), "Apply approved"):
+            return
+        if self.closed or self.proposal is not proposal or not self.edit_mode:
+            return
+        self.authorized = proposal
+        try:
+            proposal.view.run_command("studio_apply_approved")
+        finally:
+            self.authorized = None
+        if proposal.applied:
+            self.dismiss("Applied {} change(s) to {}. Use Undo in the source to revert.".format(
+                len(proposal.accepted), proposal.name))
+            self.window.focus_view(proposal.view)
+        else:
+            self.dismiss("The source changed. Nothing applied. Request a fresh proposal.")
+
+
     def click(self, action):
-        if action == "Stop":
+        if self.closed:
+            return
+        if self.proposal and action != "Close":
+            self.decide(action)
+            return
+        if action == "Mode":
+            if not self.session["busy"]:
+                self.edit_mode = not self.edit_mode
+                self.render()
+        elif action == "Stop":
             cancel(self.session)
             self.render()
         elif action == "Close":
@@ -297,7 +488,7 @@ class Chat:
             self.submit()
 
     def submit(self, shortcut=None):
-        if self.closed:
+        if self.closed or self.proposal:
             return
         session = self.session
         question = shortcut or contents(self.prompt).strip()
@@ -319,7 +510,15 @@ class Chat:
             self.title, self.context, self.had_selection = title, context, selected
         payload = dict(question=question, repo=self.repo, context=self.context,
                        history=history_for(session["messages"]))
-        if shortcut and self.source and not self.had_selection:
+        proposal = None
+        if self.edit_mode and (not shortcut or shortcut == actions["Refactor"]):
+            try:
+                proposal = Proposal(self.source)
+            except ValueError as exc:
+                sublime.status_message(str(exc))
+                return
+            payload.update(propose=True, context=proposal.target, buffer_text=proposal.scope)
+        elif shortcut and self.source and not self.had_selection:
             payload["buffer_text"] = contents(self.source)
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
         root = settings.get("root")
@@ -340,6 +539,18 @@ class Chat:
                 return
             session.pop("job")
             session["busy"] = False
+            if proposal and role == "Assistant":
+                try:
+                    if self.closed or not proposal.valid(self.window):
+                        raise ValueError("Source changed. Nothing applied. Please retry.")
+                    answer = proposal.load(answer)
+                    if proposal.changes:
+                        self.proposal = proposal
+                        answer += "\n\n{} change(s) proposed.".format(len(proposal.changes))
+                    else:
+                        answer += "\n\nNo edits proposed."
+                except ValueError as exc:
+                    role, answer = "Error", str(exc)
             session["messages"].append((role, answer))
             trim(session)
             pane = panes.get(window_id)
@@ -358,6 +569,7 @@ class Chat:
         if self.closed:
             return
         self.closed = True
+        self.proposal = self.authorized = None
         panes.pop(self.window.id(), None)
         if self.session:
             cancel(self.session)

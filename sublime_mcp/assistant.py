@@ -21,7 +21,7 @@ def trace(message):
         pass
 
 
-def ask(repo, question, history, context="", editor_only=False):
+def ask(repo, question, history, context="", editor_only=False, schema=None):
     guidance = ("Answer from the supplied Sublime Text content. Do not run tools, open files, or request approval. "
                 "For documentation, explain the document and distinguish its claims from verified implementation details. "
                 if editor_only else "Use the sublime review tool for Git questions. ")
@@ -42,6 +42,10 @@ def ask(repo, question, history, context="", editor_only=False):
                "--ignore-user-config"]
         if not editor_only:
             cmd.extend(["-c", config])
+        if schema:
+            schema_path = Path(temp) / "proposal.json"
+            schema_path.write_text(json.dumps(schema), encoding="utf-8")
+            cmd.extend(["--output-schema", str(schema_path)])
         cmd.extend(["-o", str(result), "-"])
         proc = subprocess.run(cmd, input=prompt, cwd=repo, capture_output=True,
                               encoding="utf-8", errors="replace", timeout=240,
@@ -82,7 +86,32 @@ def attached_buffer(path):
         start = page["end"]
 
 
-def ask_editor(repo, question, history, context="", buffer_text=None):
+EDIT_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["summary", "edits"],
+    "properties": {
+        "summary": {"type": "string"},
+        "edits": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["old", "new"],
+            "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+        }},
+    },
+}
+
+
+def ask_editor(repo, question, history, context="", buffer_text=None, propose=False):
+    if propose:
+        if not isinstance(buffer_text, str):
+            raise ValueError("Attach a source buffer to propose edits.")
+        instruction = (
+            "Propose changes only to the supplied editable text. Never execute changes. "
+            "Return a short summary and separate minimal, non-overlapping literal replacements. "
+            "Each old string must occur exactly once in the original editable text. Include "
+            "enough surrounding text to disambiguate. Preserve whitespace and newlines. "
+            "For insertion replace a unique anchor, or use empty old only for an empty buffer. "
+            "Use an empty edits list for questions or if the request cannot be safely fulfilled. "
+            "User request: " + question)
+        return ask(repo, instruction, history, {"target": context, "editable_text": buffer_text},
+                   editor_only=True, schema=EDIT_SCHEMA)
     if question not in EDITOR_ACTIONS:
         return ask(repo, question, history, context)
     if "\nSelection starting at line " in context:

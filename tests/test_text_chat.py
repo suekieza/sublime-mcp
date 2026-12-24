@@ -208,3 +208,122 @@ class ReliabilityTests(unittest.TestCase):
             return Mock(returncode=0)
         with patch.object(assistant.subprocess, "run", side_effect=fake):
             self.assertEqual(assistant.ask_editor(".", m.actions["Explain"], "", "Untitled", "fresh buffer"), "ok")
+
+class ApprovalTests(unittest.TestCase):
+    def setUp(self):
+        self.m = plugin()
+        self.w = Mock()
+        self.w.layout.return_value = dict(cols=[0,1], rows=[0,1], cells=[[0,0,1,1]])
+        self.text = "outside\nred\ngreen\nblue\noutside\n"
+        self.view = Mock()
+        self.view.window.return_value = self.w
+        self.view.is_read_only.return_value = False
+        self.view.file_name.return_value = str(setup.root / "example.txt")
+        self.view.change_count.return_value = 12
+        self.view.size.side_effect = lambda: len(self.text)
+        self.view.rowcol.return_value = (1, 0)
+        self.m.sublime.Region.side_effect = slice
+        self.region = Mock()
+        self.region.empty.return_value = False
+        self.region.begin.return_value = 8
+        self.region.end.return_value = 23
+        self.view.sel.return_value = [self.region]
+
+        def read(r):
+            return self.text[8:23] if r is self.region else self.text[r]
+
+        def write(edit, r, new):
+            self.text = self.text[:r.start] + new + self.text[r.stop:]
+
+        self.view.substr.side_effect = read
+        self.view.replace.side_effect = write
+        self.pane = self.m.Chat(self.w, self.view)
+        self.pane.render = Mock()
+        self.pane.prompt = Mock()
+        self.m.panes[self.w.id()] = self.pane
+        self.m.sublime.set_timeout_async.side_effect = lambda cb, delay: cb()
+        self.m.sublime.set_timeout.side_effect = lambda cb, delay: cb()
+        with patch.object(self.m, "replace"):
+            self.pane.attach(self.view)
+        self.command = self.m.StudioApplyApprovedCommand()
+        self.command.view = self.view
+        self.view.run_command.side_effect = lambda cmd: self.command.run(None)
+        self.m.sublime.ok_cancel_dialog.return_value = True
+
+    def propose(self):
+        self.assertFalse(self.pane.edit_mode)
+        self.pane.click("Mode")
+        response = json.dumps(dict(summary="change colors", edits=[
+            dict(old="blue", new="black"), dict(old="green", new="pink"), dict(old="red", new="yellow")]))
+        with patch.object(self.m, "request", return_value=response) as request:
+            self.pane.click("Refactor")
+            payload = request.call_args.args[1]
+            self.assertTrue(payload["propose"])
+            self.assertEqual(payload["buffer_text"], "red\ngreen\nblue\n")
+        self.assertIsNotNone(self.pane.proposal)
+
+    def test_partial_approval_requires_confirmation(self):
+        self.propose()
+        self.pane.click("Apply")
+        self.assertIn("+yellow", self.pane.proposal.preview())
+        self.pane.click("Approve")
+        self.pane.click("Skip")
+        self.pane.click("Approve")
+        self.assertNotIn("pink", self.pane.proposal.preview())
+        self.command.run(None)
+        self.view.replace.assert_not_called()
+        self.m.sublime.ok_cancel_dialog.return_value = False
+        self.pane.click("Apply")
+        self.view.replace.assert_not_called()
+        self.m.sublime.ok_cancel_dialog.return_value = True
+        self.pane.click("Apply")
+        self.assertEqual(self.text, "outside\nyellow\ngreen\nblack\noutside\n")
+        self.view.run_command.assert_called_once_with("studio_apply_approved")
+        self.command.run(None)
+        self.assertEqual(self.view.replace.call_count, 2)
+        self.assertIsNone(self.pane.proposal)
+
+    def test_discard(self):
+        self.propose()
+        self.pane.click("Approve")
+        self.pane.click("Discard")
+        self.assertIsNone(self.pane.proposal)
+        self.view.replace.assert_not_called()
+
+    def test_stale_during_confirmation(self):
+        self.propose()
+        for _ in range(3):
+            self.pane.click("Approve")
+        def change(*args):
+            self.view.change_count.return_value = 13
+            return True
+        self.m.sublime.ok_cancel_dialog.side_effect = change
+        self.pane.click("Apply")
+        self.view.replace.assert_not_called()
+
+    def test_read_only_ignores_proposal(self):
+        with patch.object(self.m, "request", return_value='{"edits":[]}') as request:
+            self.pane.click("Refactor")
+            self.assertNotIn("propose", request.call_args.args[1])
+        self.assertIsNone(self.pane.proposal)
+        self.view.replace.assert_not_called()
+
+    def test_unsafe_replacements_rejected(self):
+        for edits in ([dict(old="a", new="b")], [dict(old="unknown", new="b")],
+                      [dict(old="abc",new="1"),dict(old="bc",new="2")],
+                      [dict(old="abc", new="1", path="other")], [dict(old="",new="2")]):
+            with self.assertRaises(ValueError):
+                self.m.parse_edits("abcaa", json.dumps(dict(summary="", edits=edits)))
+
+    def test_cli_remains_read_only(self):
+        from sublime_mcp import assistant
+        def fake(cmd, **kwargs):
+            self.assertEqual(cmd[cmd.index("--sandbox")+1], "read-only")
+            self.assertNotIn("-c", cmd)
+            schema = Path(cmd[cmd.index("--output-schema")+1])
+            self.assertEqual(json.loads(schema.read_text()), assistant.EDIT_SCHEMA)
+            Path(cmd[cmd.index("-o")+1]).write_text('{"summary":"ok","edits":[]}')
+            return Mock(returncode=0)
+        with patch.object(assistant.subprocess, "run", side_effect=fake):
+            answer = assistant.ask_editor(".", "simplify", "", "file", "example", propose=True)
+            self.assertEqual(json.loads(answer)["edits"], [])

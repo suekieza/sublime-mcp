@@ -1,6 +1,8 @@
 ﻿"""Create the real companion in an isolated Git checkout on desktop runners."""
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +23,11 @@ class PlatformTests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("SUBLIME_GUI_TEST"), "requires a desktop or virtual display")
     def test_companion_window(self):
+        # Keep Tk's interpreter and finalizers out of the threaded MCP test process.
+        if os.environ.get("SUBLIME_TK_CHILD") != "1":
+            subprocess.run([sys.executable, "-m", "unittest", self.id()],
+                           env=dict(os.environ, SUBLIME_TK_CHILD="1"), check=True, timeout=45)
+            return
         import tkinter as tk
         observed = []
         mainloop = tk.Tk.mainloop
