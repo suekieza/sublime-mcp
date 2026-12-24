@@ -1,0 +1,46 @@
+name: Live provider VM
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/provider-vm.yml
+      - scripts/check_providers.py
+      - sublime_mcp/providers.py
+      - sublime_mcp/assistant.py
+      - sublime_mcp/launcher.py
+permissions:
+  contents: read
+jobs:
+  inference:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ['qwen3:4b', 'llama3.2:1b']
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install pinned Assistant dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Start Ollama on the VM only
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
+          curl -fsS --retry 15 --retry-delay 2 --retry-connrefused http://127.0.0.1:11434/api/version
+      - name: Download model into disposable container
+        env:
+          MODEL: ${{ matrix.model }}
+        run: |
+          docker exec ollama ollama pull "$MODEL" > "$RUNNER_TEMP/pull.log" 2>&1 || {
+            tail -c 800 "$RUNNER_TEMP/pull.log"
+            exit 1
+          }
+      - name: Check model discovery, chat, proposals and drafts
+        env:
+          MODEL: ${{ matrix.model }}
+        run: python -m scripts.check_providers "$MODEL"
