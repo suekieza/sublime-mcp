@@ -165,10 +165,29 @@ For manual installations only, remove the registration with
 
 Keep the installed checkout and virtual environment in place.
 Use Ctrl+Alt+Space or search for Codex in the command palette.
-In Text, submit a prompt with Enter. The shortcut hides a visible answer
-panel. Press again for a follow-up. Use /clear to reset the current
-repository's chat. The first selection (up to 15,000 characters), path,
-question and recent conversation are sent to Codex. Avoid sensitive text.
+In Text, the Assistant opens beside your code with a separate multiline
+composer. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
+macOS) or click Send. Select code and press Ctrl+Alt+Space from the editor
+to attach a fresh selection. From the chat the same shortcut closes both
+panes and restores the prior layout. Drafts and messages stay in memory
+per window and repository. Untitled buffers have separate conversations.
+New chat clears the conversation. Stop or close the chat to cancel a request.
+The default timeout is 300 seconds. Override `request_timeout_seconds` in
+Packages/User/StudioAssistant.sublime-settings. The assistant retains up to
+40 messages per conversation, sends recent complete turns up to 12,000
+characters and drops failed turns from subsequent prompts.
+
+Explain, Review and Refactor immediately send the current editor selection
+or, without a selection, the full buffer including unsaved edits. Large
+buffers are summarized in sections. Nonempty selections share a 15,000
+character budget. Selections refresh on submit. If the selection disappears,
+reattach the file before sending to avoid accidentally sharing the full buffer.
+Ordinary prompts include the path and selected text. Avoid sensitive data.
+Copy reply copies the latest response.
+To refresh just the Text plugin on an existing installation, run
+`scripts/Update-Sublime-Text.cmd` on Windows or
+`sh Install-Assistant.sh update-text` on macOS and Linux.
+
 Saved files can be inspected in read-only mode. Chat uses a separate
 ephemeral CLI request per turn with a scoped MCP review tool.
 

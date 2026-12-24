@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build(wheels=None):
     sources = [ROOT / name for name in (
-        "Install-Assistant.cmd", "Install-Assistant.sh", "README.md", "requirements.txt", "assistant.py", "server.py"
+        "Install-Assistant.cmd", "Install-Assistant.sh", "scripts/Update-Sublime-Text.cmd", "README.md", "requirements.txt", "assistant.py", "server.py"
     )]
     for folder in ("sublime_mcp", "plugins/sublime_text", "scripts", "tests"):
         sources.extend(sorted((ROOT / folder).glob("*.py")))

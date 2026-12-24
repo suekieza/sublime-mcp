@@ -1,5 +1,6 @@
 """Per-user desktop setup. Only the standard library is needed to start."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -17,7 +18,7 @@ base, text_app, merge_app, keymap, interpreter = layout(sys.platform, Path.home(
 python = root / ".venv" / interpreter
 bridge = text_app + "/Packages/User/SublimeCodexBridge.py"
 state_name = "StudioAssistant/install.json"
-actions = ("install", "update", "repair", "diagnostics", "uninstall")
+actions = ("install", "update", "repair", "diagnostics", "uninstall", "update-text")
 
 
 def files():
@@ -37,7 +38,13 @@ def files():
             action = {"command": "git", "args": {"argv": [
                 "-c", "alias.studiochat=!" + launch + " --launch", "studiochat"]}}
         write("Default.sublime-commands", [dict(action, caption="Codex: Ask Assistant")])
-        write(f"Default ({keymap}).sublime-keymap", [dict(action, keys=["ctrl+alt+space"])])
+        keys = [dict(action, keys=["ctrl+alt+space"])]
+        if app == text_app:
+            send = ["ctrl+enter"] + (["super+enter"] if sys.platform == "darwin" else [])
+            for shortcut in send:
+                keys.append({"keys": [shortcut], "command": "studio_chat_send",
+                             "context": [{"key": "setting.studio_composer", "operand": True}]})
+        write(f"Default ({keymap}).sublime-keymap", keys)
     return result
 
 
@@ -50,11 +57,20 @@ def installed(name, data):
     if not path.is_file():
         return False
     actual = digest(path.read_bytes())
-    # The original Windows-only plugin remains compatible on Windows.
-    if (sys.platform == "win32" and name == "Sublime Text/Packages/StudioAssistant/StudioAssistant.py"
-            and actual == "8d301b884086f5d9e0b40898b5bf03f135c19dd0e28f13f905cf27c928de0acb"):
-        return True
     return actual == digest(data)
+
+
+def original_text_file(name, data):
+    prefix = text_app + "/Packages/StudioAssistant/"
+    if name == prefix + "StudioAssistant.py":
+        return digest(data) in {
+            "8d301b884086f5d9e0b40898b5bf03f135c19dd0e28f13f905cf27c928de0acb",
+            "8de27915c2acffd844e604ff37a9a6bda652dabd22b55b55f91ee33f6563a9f9",
+        }
+    if name == prefix + f"Default ({keymap}).sublime-keymap":
+        original = [{"command": "studio_assistant", "keys": ["ctrl+alt+space"]}]
+        return digest(data) == digest(json.dumps(original, indent=2).encode())
+    return False
 
 
 def load():
@@ -72,15 +88,20 @@ def store(state):
     tmp.replace(path)
 
 
-def install():
+def install(text_only=False):
     if not python.is_file():
         raise RuntimeError("Python environment is missing.")
     state = load()
     managed = state["files"]
     targets = files()
+    if text_only:
+        targets = {k: v for k, v in targets.items() if k.startswith(text_app + "/Packages/StudioAssistant/")}
     for name, data in targets.items():
         path = base / name
         if path.exists() and not installed(name, data) and digest(path.read_bytes()) != managed.get(name):
+            if name not in managed and original_text_file(name, path.read_bytes()):
+                state.setdefault("originals", {})[name] = base64.b64encode(path.read_bytes()).decode()
+                continue
             raise RuntimeError(f"Preserved a different file at {path}. Back it up and move it before installing.")
     for name, data in targets.items():
         path = base / name
@@ -156,8 +177,13 @@ def uninstall():
             if digest(path.read_bytes()) != state["files"][name]:
                 print("Kept modified file", path)
                 continue
-            path.unlink()
-            print("Removed", path)
+            previous = state.get("originals", {}).pop(name, None)
+            if previous:
+                path.write_bytes(base64.b64decode(previous))
+                print("Restored", path)
+            else:
+                path.unlink()
+                print("Removed", path)
         del state["files"][name]
         store(state)
     if not state["files"]:
@@ -237,12 +263,16 @@ def main():
         print("Sublime Assistant    " + str(root))
         for i, name in enumerate(actions, 1):
             print(f"  {i}. {name.title()}")
-        choice = input("Choose 1-5 [1] or Q to quit: ").strip() or "1"
-        if choice not in ("1", "2", "3", "4", "5"):
+        choice = input("Choose 1-6 [1] or Q to quit: ").strip() or "1"
+        if choice not in ("1", "2", "3", "4", "5", "6"):
             return
         action = actions[int(choice)-1]
         if action == "uninstall" and input("Remove installer-managed files and registration? [y/N] ").lower() != "y":
             return
+    if action == "update-text":
+        install(text_only=True)
+        print("Sublime Text assistant updated. Press Ctrl+Alt+Space in the editor.")
+        return
     if action == "uninstall":
         uninstall()
         return
