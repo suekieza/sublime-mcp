@@ -1,8 +1,8 @@
-﻿"""Shared platform paths, usable before the virtual environment exists."""
+"""Shared platform paths, usable before the virtual environment exists."""
 import os
 from pathlib import Path
 import shutil
-import sys
+import platform
 
 
 def layout(platform, home, env):
@@ -18,7 +18,17 @@ def layout(platform, home, env):
 def codex_path():
     if os.name == "nt":
         local = Path(os.environ["LOCALAPPDATA"]) / "Programs/OpenAI/Codex/bin/codex.exe"
-        return str(local) if local.is_file() else shutil.which("codex.exe")
+        direct = str(local) if local.is_file() else shutil.which("codex.exe")
+        if direct:
+            return direct
+        shim = shutil.which("codex.cmd")
+        if shim:
+            package = Path(shim).parent / "node_modules/@openai/codex"
+            arch = "aarch64" if platform.machine().lower() == "arm64" else "x86_64"
+            for exe in package.rglob("codex.exe"):
+                if arch + "-pc-windows-msvc" in exe.parts:
+                    return str(exe)
+        return None
     for folder in (Path.home() / ".local/bin", Path.home() / ".cargo/bin",
                    Path("/opt/homebrew/bin"), Path("/usr/local/bin")):
         exe = folder / "codex"

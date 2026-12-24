@@ -45,6 +45,18 @@ def digest(data):
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
+def installed(name, data):
+    path = base / name
+    if not path.is_file():
+        return False
+    actual = digest(path.read_bytes())
+    # The original Windows-only plugin remains compatible on Windows.
+    if (sys.platform == "win32" and name == "Sublime Text/Packages/StudioAssistant/StudioAssistant.py"
+            and actual == "8d301b884086f5d9e0b40898b5bf03f135c19dd0e28f13f905cf27c928de0acb"):
+        return True
+    return actual == digest(data)
+
+
 def load():
     path = base / state_name
     if not path.exists():
@@ -68,11 +80,11 @@ def install():
     targets = files()
     for name, data in targets.items():
         path = base / name
-        if path.exists() and digest(path.read_bytes()) not in (digest(data), managed.get(name)):
+        if path.exists() and not installed(name, data) and digest(path.read_bytes()) != managed.get(name):
             raise RuntimeError(f"Preserved a different file at {path}. Back it up and move it before installing.")
     for name, data in targets.items():
         path = base / name
-        if path.exists() and digest(path.read_bytes()) == digest(data):
+        if installed(name, data):
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
@@ -209,7 +221,7 @@ def diagnostics(login=True):
         return bool(item and matches(item, root) and item.get("enabled", True))
     check("Codex sublime MCP", registered)
     for name, data in files().items():
-        check(name, lambda: digest((base / name).read_bytes()) == digest(data))
+        check(name, lambda: installed(name, data))
     if errors:
         raise RuntimeError(f"{len(errors)} check(s) need attention. Review the messages above.")
     print("Configuration checks passed. Restart Sublime Text and Merge after installation.")

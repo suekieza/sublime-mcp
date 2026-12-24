@@ -56,16 +56,25 @@ features still need network access unless already provisioned locally.
 
 ### macOS and Linux
 
+Install Git, Codex CLI, Sublime Text 4 and Sublime Merge. Use Python 3.13
+with venv, pip and Tk support. On Linux the GUI requires a graphical session.
+Run these commands from the permanent source directory, as your normal user.
+
 ```sh
-python3.13 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-case "$(uname)" in
-  Darwin) user_dir="$HOME/Library/Application Support/Sublime Text/Packages/User" ;;
-  Linux) user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/sublime-text/Packages/User" ;;
-esac
-cp plugins/sublime_text/SublimeCodexBridge.py "$user_dir/"
-codex mcp add sublime -- "$PWD/.venv/bin/python" "$PWD/server.py"
+python3.13 -c 'import tkinter, venv'
+sh Install-Assistant.sh install
 ```
+
+Use `PYTHON=/path/to/python3.13 sh Install-Assistant.sh install` to choose
+an interpreter. The same launcher supports update, repair, diagnostics
+and uninstall. To register without interactive login, add `--no-login`.
+Sign in with `codex login` before using AI features.
+
+The installer writes both Sublime packages under ~/Library/Application Support
+on macOS or the XDG configuration directory on Linux. Restart both apps and
+search the command palette for Codex. macOS uses Control+Option+Space.
+If a system shortcut intercepts the keys, use the command palette.
+Desktop apps need access to Git and the Codex executable in their environment.
 
 For portable installations, use Preferences > Browse Packages and copy the
 plugin into User. Ensure git and smerge are on the MCP client's PATH.
@@ -138,6 +147,13 @@ request files in %LOCALAPPDATA%/SublimeCodexBridge or ~/.cache/SublimeCodexBridg
 and trusts processes with write access there. Buffer text and Git output can
 reach your client, so avoid sharing secrets. No HTTP listener is required.
 
+Run `python scripts/check_install.py` with Python 3.13, Git, Codex CLI and
+a desktop display to test a fresh copy in a temporary profile. Use
+`xvfb-run -a python3.13 scripts/check_install.py` on headless Linux.
+This installs dependencies from the package index, registers MCP, runs the
+tests, repairs a missing plugin and uninstalls. It skips account login and
+live Sublime automation. The workflow uses disposable hosted runners.
+
 Activate the virtual environment and run `python -m unittest -v`. Set
 `SUBLIME_MCP_LIVE=1` with Sublime Text running to include the live MCP test.
 Git tests use disposable repositories.
@@ -145,7 +161,7 @@ Git tests use disposable repositories.
 For manual installations only, remove the registration with
 `codex mcp remove sublime` and remove SublimeCodexBridge.py from Packages/User.
 
-## Windows assistant
+## Desktop assistant
 
 Keep the installed checkout and virtual environment in place.
 Use Ctrl+Alt+Space or search for Codex in the command palette.

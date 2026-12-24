@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -23,4 +23,8 @@ jobs:
       - name: Install Codex CLI
         run: npm install -g @openai/codex
       - name: Test clean profile and Git operations
+        if: runner.os != 'Linux'
         run: python scripts/check_install.py
+      - name: Test clean profile and Git operations with a virtual display
+        if: runner.os == 'Linux'
+        run: xvfb-run -a python scripts/check_install.py

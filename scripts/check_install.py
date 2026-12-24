@@ -1,7 +1,6 @@
-﻿"""Exercise setup in a fresh, disposable source copy and user profile."""
+"""Exercise setup in a fresh, disposable source copy and user profile."""
 from pathlib import Path
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,20 +19,17 @@ def check():
                    APPDATA=str(home / "Roaming"), XDG_CONFIG_HOME=str(home / ".config"),
                    CODEX_HOME=str(home / "codex"), PIP_DISABLE_PIP_VERSION_CHECK="1")
         Path(env["CODEX_HOME"]).mkdir()
-        if sys.platform == "win32" and not shutil.which("codex.exe"):
-            npm = subprocess.check_output(["npm.cmd", "root", "-g"], text=True).strip()
-            binaries = list((Path(npm) / "@openai/codex").rglob("codex.exe"))
-            if not binaries:
-                raise RuntimeError("Codex npm package has no native Windows executable")
-            env["PATH"] = str(binaries[0].parent) + os.pathsep + env["PATH"]
-        if os.name != "nt" and shutil.which("codex"):
-            env["PATH"] = str(Path(shutil.which("codex")).parent) + os.pathsep + env["PATH"]
+        env["PYTHON"] = sys.executable
+        env["SUBLIME_GUI_TEST"] = "1"
 
         def run(*args):
             subprocess.run(args, env=env, cwd=repo, check=True)
 
         def setup(action):
-            run(sys.executable, "scripts/install_assistant.py", action, "--no-login")
+            if os.name == "nt":
+                run("cmd.exe", "/d", "/c", "Install-Assistant.cmd", action, "--no-login")
+            else:
+                run("sh", "Install-Assistant.sh", action, "--no-login")
 
         assert not (repo / ".venv").exists()
         setup("install")

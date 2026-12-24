@@ -3,6 +3,8 @@ setlocal
 pushd "%~dp0" || exit /b 1
 set "PATH=%LOCALAPPDATA%\Programs\OpenAI\Codex\bin;%PATH%"
 set "action=%~1"
+set "loginFlag="
+if /i "%~2"=="--no-login" set "loginFlag=--no-login"
 if not defined action set "action=menu"
 :detect
 set "runtime=%LOCALAPPDATA%\Programs\Python\Python313\python.exe"
@@ -32,13 +34,13 @@ echo https://www.python.org/downloads/windows/
 set "rc=1"
 goto finish
 :launcher
-py -3.13 "%CD%\scripts\install_assistant.py" "%action%"
+py -3.13 "%CD%\scripts\install_assistant.py" "%action%" %loginFlag%
 goto result
 :pathpython
-python.exe "%CD%\scripts\install_assistant.py" "%action%"
+python.exe "%CD%\scripts\install_assistant.py" "%action%" %loginFlag%
 goto result
 :run
-"%runtime%" "%CD%\scripts\install_assistant.py" "%action%"
+"%runtime%" "%CD%\scripts\install_assistant.py" "%action%" %loginFlag%
 :result
 set "rc=%errorlevel%"
 :finish
