@@ -14,7 +14,6 @@ def build(wheels=None):
         for name in (
             "Install-Assistant.cmd",
             "Install-Assistant.sh",
-            "scripts/Update-Sublime-Text.cmd",
             "README.md",
             "requirements.txt",
             "requirements-dev.txt",

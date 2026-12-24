@@ -188,8 +188,8 @@ character budget. Selections refresh on submit. If the selection disappears,
 reattach the file before sending to avoid accidentally sharing the full buffer.
 Ordinary prompts include the path and selected text. Avoid sensitive data.
 Copy reply copies the latest response.
-To refresh just the Text plugin on an existing installation, run
-`scripts/Update-Sublime-Text.cmd` on Windows or
+To refresh just the Text plugin on an existing installation, run the following
+from the repository root. Use `.\Install-Assistant.cmd update-text` on Windows or
 `sh Install-Assistant.sh update-text` on macOS and Linux.
 
 ### Reviewing proposed edits
