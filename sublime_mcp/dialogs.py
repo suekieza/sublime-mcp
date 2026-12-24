@@ -44,7 +44,7 @@ class ToolDialog:
         """Require the staged snapshot to match the preview before sending it."""
         pages = list(diff_pages(staged))
         self.description(
-            "Generate sends all pages to Codex. Check for sensitive data first."
+            f"Generate sends all pages to {self.app.provider_label()}. Check for sensitive data first."
         )
         if len(pages) > 1:
             self.description(

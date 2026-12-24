@@ -9,15 +9,47 @@ branches, and resolve individual merge conflicts with a recoverable backup.
 **Early release.** Tested on Windows with Python 3.13, Git, Sublime Text 4
 and Sublime Merge. macOS and Linux setup is experimental.
 
+## Choosing an AI provider
+
+After setup press Ctrl+Alt+Space. In Sublime Text click the provider name
+on the chat toolbar. In Merge use the AI button in the header. Select
+a provider and model, then choose **Use provider**. Changing providers
+starts a fresh conversation and saves a default for new sessions. Other
+open sessions keep their previous destination.
+
+- **Codex** is the initial default. It uses the CLI and read-only review tools.
+- **Ollama** lists models from the local server on port 11434. Start Ollama
+  first and select an installed model such as `qwen3:4b`. Use a local model
+  for offline work. Ollama cloud models can send requests off the machine.
+- **OpenAI** uses Chat Completions. Set `OPENAI_API_KEY` in the app's
+  environment, restart it and enter your API model name.
+- **Compatible** accepts an OpenAI-compatible Chat Completions base URL
+  and model ID. For example, use `http://127.0.0.1:1234/v1` for a local
+  server. Remote servers require HTTPS. Enable authentication only for a
+  trusted endpoint and set `SUBLIME_ASSISTANT_API_KEY` in the environment.
+
+API keys stay out of the saved settings in `~/.sublime-assistant/provider.json`.
+Assistant sends the question, recent conversation and attached context to the
+selected service. For the HTTP providers, use a selection or Explain, Review
+or Refactor to supply code. These providers cannot call MCP tools. In Merge
+tick **Git status** to include branch and modified filenames in chat.
+Commit drafts send the previewed staged changes. Edit proposals require
+valid JSON and still go through review and approval. A failed request never
+switches providers automatically.
+
 ## Install
+
+To skip Codex registration and login even if its CLI is present, use
+`.\Install-Assistant.cmd install --no-codex` on Windows or
+`sh Install-Assistant.sh install --no-codex` on macOS and Linux.
 
 ### Windows
 
-Install Git for Windows, Sublime Text 4, Sublime Merge and the Codex CLI
-with codex.exe on PATH or in its standard per-user location. Open both
+Install Git for Windows, Sublime Text 4 and Sublime Merge. For Codex,
+install the Codex CLI with codex.exe on PATH or in its per-user location. Open both
 Sublime apps once, then close them. Clone the repo or extract the ZIP into
 a permanent writable folder. Double-click **Install-Assistant.cmd**, select
-**Install** and follow the Codex sign-in prompt. Restart both apps and
+**Install** and follow the Codex sign-in prompt if present. Restart both apps and
 use Ctrl+Alt+Space. Each user signs in with their own account.
 
 The launcher reuses an existing Python 3.11+ installation with pip, venv
@@ -55,12 +87,11 @@ py -3.13 -m pip download --only-binary=:all: -r requirements.txt -d wheelhouse
 ```
 
 Distribute the source and wheels together. Exclude .venv, build, .git,
-personal settings and credentials. Python bootstrap, Codex sign-in and AI
-features still need network access unless already provisioned locally.
+personal settings and credentials. Python bootstrap and remote AI providers may require network access.
 
 ### macOS and Linux
 
-Install Git, Codex CLI, Sublime Text 4 and Sublime Merge. Use Python 3.11+
+Install Git, Sublime Text 4 and Sublime Merge. Codex CLI is optional. Use Python 3.11+
 with venv, pip and Tk support. On Linux the GUI requires a graphical session.
 Run these commands from the permanent source directory, as your normal user.
 
@@ -72,13 +103,13 @@ sh Install-Assistant.sh install
 Use `PYTHON=/path/to/python3 sh Install-Assistant.sh install` to choose
 an interpreter. The same launcher supports update, repair, diagnostics
 and uninstall. To register without interactive login, add `--no-login`.
-Sign in with `codex login` before using AI features.
+For the Codex provider, sign in with `codex login`.
 
 The installer writes both Sublime packages under ~/Library/Application Support
 on macOS or the XDG configuration directory on Linux. Restart both apps and
-search the command palette for Codex. macOS uses Control+Option+Space.
+search the command palette for Assistant. macOS uses Control+Option+Space.
 If a system shortcut intercepts the keys, use the command palette.
-Desktop apps need access to Git and the Codex executable in their environment.
+Desktop apps need access to Git and any selected provider credentials.
 
 For portable installations, use Preferences > Browse Packages and copy the
 plugin into User. Ensure git and smerge are on the MCP client's PATH.
@@ -168,7 +199,7 @@ For manual installations only, remove the registration with
 ## Desktop assistant
 
 Keep the installed checkout and virtual environment in place.
-Use Ctrl+Alt+Space or search for Codex in the command palette.
+Use Ctrl+Alt+Space or search for Assistant in the command palette.
 In Text, the Assistant opens beside your code with a separate multiline
 composer. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
 macOS) or click Send. Select code and press Ctrl+Alt+Space from the editor
@@ -239,7 +270,7 @@ Fetch origin refreshes origin refs. Other remotes use cached refs.
   whitespace, conflict markers and suspicious filenames. It does not push,
   run tests, or check all commits for sensitive content.
 - Commit draft previews staged changes. Generate draft sends the preview
-  to Codex. Large diffs are previewed in pages and summarized in multiple
+  to the selected provider. Large diffs are previewed in pages and summarized in multiple
   requests before drafting a single message. It does not create a commit.
 
 The Merge companion refreshes the branch badge and latest live Git report

@@ -1,4 +1,4 @@
-"""Native Sublime Text chat groups. The external Python process runs Codex."""
+"""Native Sublime Text chat groups. AI calls run in a separate process."""
 
 import difflib
 import html
@@ -173,8 +173,9 @@ class Job:
             proc.kill()
 
 
-def request(root, payload, job):
-    """Validate the installation and decode a bounded-time JSON request."""
+def assistant_command(root):
+    """Locate the private Python environment and launcher."""
+
     if not root or not os.path.isabs(root):
         raise ValueError(
             "Assistant installation path missing. Run the installer again."
@@ -183,7 +184,6 @@ def request(root, payload, job):
     cmd = [
         os.path.join(root, ".venv", interpreter),
         os.path.join(root, "assistant.py"),
-        "--ask-json",
     ]
     for path in cmd[:2]:
         if not os.path.isfile(path) or not os.access(path, os.R_OK):
@@ -192,6 +192,27 @@ def request(root, payload, job):
             )
     if not os.access(cmd[0], os.X_OK):
         raise ValueError("Python is not executable. Check permissions or run Repair.")
+    return cmd
+
+
+def provider_default():
+    """Read the last explicit selection. Never silently change a broken profile."""
+    path = os.path.expanduser("~/.sublime-assistant/provider.json")
+    try:
+        with open(path, encoding="utf8") as stream:
+            profile = json.load(stream)
+            if isinstance(profile, dict) and isinstance(profile.get("name"), str):
+                return profile
+    except FileNotFoundError:
+        return {"name": "Codex"}
+    except (OSError, ValueError):
+        pass
+    return {"name": "Select provider"}
+
+
+def request(root, payload, job):
+    """Validate the installation and decode a bounded-time JSON request."""
+    cmd = assistant_command(root) + ["--ask-json"]
     if job.cancelled.is_set():
         raise ValueError("Cancelled")
     proc = job.proc = subprocess.Popen(
@@ -223,11 +244,11 @@ def request(root, payload, job):
         )
     if not out.strip():
         raise ValueError(
-            "No response from Assistant. Check the installation and Codex sign-in."
+            "No response from Assistant. Check installation and provider settings."
         )
     result = json.loads(out.decode("utf-8"))
     if result.get("ok") is not True or not result.get("text", "").strip():
-        raise ValueError(result.get("text") or "Empty response from Codex.")
+        raise ValueError(result.get("text") or "Empty response from Assistant.")
     return result["text"]
 
 
@@ -468,6 +489,8 @@ class Chat:
             source.id() if source and not source.file_name() else None,
         )
         current = sessions.setdefault(key, {"messages": [], "draft": "", "busy": False})
+        if "provider" not in current:
+            current["provider"] = provider_default()
         current["used"] = time.monotonic()
         idle = [
             k
@@ -521,10 +544,19 @@ class Chat:
             )
         else:
             self.log.show(self.log.size() if messages else 0)
-        links = ["Explain", "Review", "Refactor", "Copy", "New", "Close"]
+        profile = self.session.get("provider", {"name": "Codex"})
+        provider_label = "{} {}".format(
+            profile["name"], profile.get("model", "")
+        ).strip()
+        links = ["Provider", "Explain", "Review", "Refactor", "Copy", "New", "Close"]
         toolbar = "".join(
             '<a href="{0}">{1}</a> '.format(
-                name, {"Copy": "Copy reply", "New": "New chat"}.get(name, name)
+                name,
+                {
+                    "Provider": html.escape(provider_label),
+                    "Copy": "Copy reply",
+                    "New": "New chat",
+                }.get(name, name),
             )
             for name in links
         )
@@ -637,6 +669,43 @@ class Chat:
                 "The source changed. Nothing applied. Request a fresh proposal."
             )
 
+    def choose_provider(self):
+        """Run the shared settings dialog away from the editor UI thread."""
+        session = self.session
+        if session["busy"] or session.get("choosing"):
+            return
+        session["choosing"] = True
+        root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
+        current = session.get("provider", {"name": "Codex"})
+
+        def finish(selected, error):
+            session["choosing"] = False
+            if error:
+                sublime.error_message(error)
+            elif selected and selected != current:
+                session["provider"] = selected
+                session["messages"] = []
+                if not self.closed and self.session is session:
+                    self.render()
+
+        def worker():
+            try:
+                proc = subprocess.Popen(
+                    assistant_command(root) + ["--provider", "--json"],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    creationflags=0x08000000 if os.name == "nt" else 0,
+                )
+                out, _ = proc.communicate(json.dumps(current).encode("utf8"))
+                selected = json.loads(out.decode("utf8"))
+                error = None
+            except (OSError, ValueError, subprocess.SubprocessError):
+                selected = None
+                error = "Unable to open AI settings. Check the Assistant installation."
+            sublime.set_timeout(lambda: finish(selected, error), 0)
+
+        sublime.set_timeout_async(worker, 0)
+
     def click(self, action):
         """Dispatch an action from the composer toolbar."""
         if self.closed:
@@ -644,7 +713,9 @@ class Chat:
         if self.proposal and action != "Close":
             self.decide(action)
             return
-        if action == "Mode":
+        if action == "Provider":
+            self.choose_provider()
+        elif action == "Mode":
             if not self.session["busy"]:
                 self.edit_mode = not self.edit_mode
                 self.render()
@@ -697,6 +768,7 @@ class Chat:
             "question": question,
             "repo": self.repo,
             "context": self.context,
+            "provider": self.session.get("provider", {"name": "Codex"}),
             "history": history_for(self.session["messages"]),
         }
         proposal = None
@@ -719,7 +791,7 @@ class Chat:
             return
         session = self.session
         question = shortcut or contents(self.prompt).strip()
-        if session["busy"] or not question:
+        if session["busy"] or session.get("choosing") or not question:
             return
         if question == "/clear":
             replace(self.prompt, "")

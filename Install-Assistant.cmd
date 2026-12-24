@@ -4,6 +4,7 @@ pushd "%~dp0" || exit /b 1
 set "PATH=%LOCALAPPDATA%\Programs\OpenAI\Codex\bin;%PATH%"
 set "action=%~1"
 set "loginFlag="
+if /i "%~2"=="--no-codex" set "loginFlag=--no-codex"
 if /i "%~2"=="--no-login" set "loginFlag=--no-login"
 if not defined action set "action=menu"
 :detect

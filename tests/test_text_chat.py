@@ -72,6 +72,20 @@ class ChatTests(unittest.TestCase):
             replace.assert_called_once_with(pane.prompt, "")
             pane.click("Copy")
             m.sublime.set_clipboard.assert_called_once_with("answer")
+            selected = {"name": "Ollama", "model": "example"}
+            with (
+                patch.object(m, "assistant_command", return_value=["python"]),
+                patch.object(m.subprocess, "Popen") as proc,
+            ):
+                proc.return_value.communicate.return_value = (
+                    json.dumps(selected).encode(),
+                    None,
+                )
+                pane.click("Provider")
+            self.assertEqual(pane.session["messages"], [])
+            pane.submit()
+            self.assertEqual(request.call_args.args[1]["provider"], selected)
+            self.assertFalse(request.call_args.args[1]["history"])
             pane.click("New")
             self.assertEqual(pane.session["messages"], [])
 

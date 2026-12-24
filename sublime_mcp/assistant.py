@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from sublime_mcp import providers
 from sublime_mcp.platforms import codex_path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +27,11 @@ def trace(message):
 
 
 def ask(repo, question, history, context="", *, editor_only=False, schema=None):
-    """Run an ephemeral read-only Codex request, optionally with a structured response."""
+    """Use the chosen destination for this entire read-only request."""
+    profile = providers.ACTIVE.get()
+    if profile and profile["name"] != "Codex":
+        data = {"previous": history[-12000:], "context": context, "question": question}
+        return providers.complete(profile, data, schema)
     guidance = (
         "Answer from the supplied Sublime Text content. Do not run tools, open files, "
         "or request approval. "

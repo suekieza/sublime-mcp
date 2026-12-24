@@ -4,10 +4,12 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
+from contextlib import nullcontext
 from tkinter import messagebox, scrolledtext
 from typing import Callable, NamedTuple
 
-from sublime_mcp import server
+from sublime_mcp import providers, server
+from sublime_mcp.provider_ui import choose
 from sublime_mcp.assistant import ask, branch_report, pull, trace
 from sublime_mcp.dialogs import ToolDialog
 from sublime_mcp.merge_tools import Repo
@@ -42,7 +44,9 @@ class Companion:
         self.history = []
         self.busy = False
         header = row(self.win, padx=20, pady=(18, 0))
-        label(header, "CODEX   /   MERGE", mint, 9, "bold").pack(side="left")
+        self.provider = providers.load()
+        self.picker = control(header, self.provider_label(), self.choose_provider)
+        self.picker.pack(side="left")
 
         self.pin_button = control(header, "Unpin", self.pin)
         self.pin_button.pack(side="right")
@@ -125,9 +129,19 @@ class Companion:
         )
         control(header, "Safe pull", self.confirm).pack(side="right", padx=8)
         control(header, "Refresh", self.refresh).pack(side="right")
-        control(composer, "Ask Codex", self.send, True).pack(
-            side="right", padx=6, pady=6
-        )
+        self.include_status = tk.BooleanVar(self.win, False)
+        tk.Checkbutton(
+            composer,
+            text="Git status",
+            variable=self.include_status,
+            bg=surface,
+            fg=muted,
+            selectcolor=bg,
+            activebackground=surface,
+            activeforeground=ink,
+            highlightthickness=0,
+        ).pack(side="left")
+        control(composer, "Ask", self.send, True).pack(side="right", padx=6, pady=6)
         self.win.update_idletasks()
         self.win.minsize(tools.winfo_reqwidth() + 34, 490)
         self.entry.bind("<Return>", self.send)
@@ -205,9 +219,13 @@ class Companion:
         self.state.configure(text="Working...", fg=mint)
         self.show(caption if chat else caption[0].upper() + caption[1:], "heading")
 
+        destination = self.provider
+
         def worker():
             try:
-                result = str(work())
+                ai_request = chat or caption == "Commit draft"
+                with providers.use(destination) if ai_request else nullcontext():
+                    result = str(work())
                 style = (
                     "diff"
                     if caption in ("diff", "staged", "Compare", "Inspect")
@@ -290,6 +308,24 @@ class Companion:
             self.busy = False
         self.win.after(120, self.poll)
 
+    def provider_label(self):
+        """Show which provider will receive the next request."""
+        return ("AI: " + self.provider["name"] + " " + self.provider.get("model", ""))[
+            :32
+        ]
+
+    def choose_provider(self):
+        """Never forward previous messages when switching models."""
+        if self.busy:
+            return
+        selected = choose(self.win, self.provider)
+        if selected and selected != self.provider:
+            self.provider = selected
+            self.history.clear()
+            self.include_status.set(False)
+            self.picker.configure(text=self.provider_label())
+            self.show("New chat  /  " + self.provider_label(), "heading")
+
     def send(self, _event=None):
         """Send the prompt with earlier messages from this window."""
         question = self.entry.get().strip()
@@ -297,7 +333,17 @@ class Companion:
             self.entry.delete(0, "end")
             prior = "\n".join(self.history)
             self.history.append(question)
-            self.run(question, lambda: ask(self.repo, question, prior), chat=True)
+            include = self.include_status.get()
+
+            def respond():
+                context = (
+                    server.git(self.repo, "status", "--short", "--branch")
+                    if include
+                    else ""
+                )
+                return ask(self.repo, question, prior, context)
+
+            self.run(question, respond, chat=True)
 
     def confirm(self):
         """Confirm the current branch and remote before pulling."""

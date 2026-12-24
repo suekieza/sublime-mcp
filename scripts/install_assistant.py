@@ -64,7 +64,7 @@ def files():
                 },
             }
         write(
-            "Default.sublime-commands", [dict(action, caption="Codex: Ask Assistant")]
+            "Default.sublime-commands", [dict(action, caption="Assistant: Open Chat")]
         )
         keys = [dict(action, keys=["ctrl+alt+space"])]
         if app == text_app:
@@ -102,6 +102,11 @@ def installed(name, data):
 def original_text_file(name, data):
     """Recognize shipped versions that predate installation ownership tracking."""
     prefix = text_app + "/Packages/StudioAssistant/"
+    if name.endswith("/Default.sublime-commands"):
+        previous = files()[name].replace(
+            b"Assistant: Open Chat", b"Codex: Ask Assistant"
+        )
+        return digest(data) == digest(previous)
     if name == BRIDGE:
         return (
             digest(data)
@@ -109,6 +114,7 @@ def original_text_file(name, data):
         )
     if name == prefix + "StudioAssistant.py":
         return digest(data) in {
+            "c2136174343550a84200f11455de049d3775605390f9796ae346709a9a754620",
             "2f5a93bfec3a2cb71392722fbf2cddd902a8474fa0a18da022db7fc7b5a542cf",
             "8d301b884086f5d9e0b40898b5bf03f135c19dd0e28f13f905cf27c928de0acb",
             "8de27915c2acffd844e604ff37a9a6bda652dabd22b55b55f91ee33f6563a9f9",
@@ -322,7 +328,7 @@ def environment(repair):
     verify_env()
 
 
-def diagnostics(login=True):
+def diagnostics(login=True, use_codex=True):
     """Report all failed setup checks together."""
     errors = []
 
@@ -337,7 +343,7 @@ def diagnostics(login=True):
 
     check("Git", lambda: command("git", "--version", capture=True))
     check("Python 3.11+, dependencies, Tk and MCP imports", verify_env)
-    if login:
+    if login and use_codex:
         check(
             "Codex sign-in", lambda: command(codex(), "login", "status", capture=True)
         )
@@ -346,7 +352,10 @@ def diagnostics(login=True):
         item = registration()
         return bool(item and matches(item, root) and item.get("enabled", True))
 
-    check("Codex sublime MCP", registered)
+    if use_codex:
+        check("Codex sublime MCP", registered)
+    else:
+        print("Codex setup skipped. Choose Ollama or another provider in Assistant.")
     for name, data in files().items():
         check(name, lambda n=name, d=data: installed(n, d))
     if errors:
@@ -367,6 +376,9 @@ def main():
         "--no-login",
         action="store_true",
         help="Skip interactive authentication and its check",
+    )
+    parser.add_argument(
+        "--no-codex", action="store_true", help="Skip Codex registration and login"
     )
     args = parser.parse_args()
     action = args.action
@@ -391,19 +403,21 @@ def main():
     if action == "uninstall":
         uninstall()
         return
+    use_codex = not args.no_codex and bool(codex_path())
     if action != "diagnostics":
         print("Close the companion and Sublime apps before updating files.")
         command("git", "--version")
         environment(action == "repair")
-        codex()
         install()
-        register()
+        if use_codex:
+            register()
         if (
-            not args.no_login
+            use_codex
+            and not args.no_login
             and subprocess.run([codex(), "login", "status"], check=False).returncode
         ):
             command(codex(), "login")
-    diagnostics(not args.no_login)
+    diagnostics(not args.no_login, use_codex)
 
 
 if __name__ == "__main__":

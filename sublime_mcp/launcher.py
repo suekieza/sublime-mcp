@@ -6,17 +6,23 @@ import os
 import sys
 from pathlib import Path
 
+from sublime_mcp import providers
 from sublime_mcp.assistant import ask_editor, launch_companion, trace
 
 
-def companion(ready=None):
+def setup_tk():
     """Locate Tcl resources before importing the graphical interface."""
-    trace("Starting companion in " + os.getcwd())
     # Windows virtual environments can miss the base interpreter's Tcl library.
     for name in ("tcl", "tk"):
         library = Path(sys.base_prefix) / "tcl" / (name + "8.6")
         if library.is_dir():
             os.environ[name.upper() + "_LIBRARY"] = str(library)
+
+
+def companion(ready=None):
+    """Open the Merge companion."""
+    trace("Starting companion in " + os.getcwd())
+    setup_tk()
     from sublime_mcp import server
     from sublime_mcp.merge_ui import Companion
 
@@ -24,24 +30,43 @@ def companion(ready=None):
     Companion(repo).start(ready)
 
 
+def editor_request():
+    """Bind all chunks of one editor request to the active chat."""
+    payload = json.loads(sys.stdin.buffer.read())
+    profile = payload.pop("provider", {"name": "Codex"})
+    with providers.use(profile):
+        return ask_editor(**payload)
+
+
 def main():
     """Dispatch requests from the installed Text and Merge launchers."""
-    if sys.argv[1:2] == ["--review-mcp"]:
+    if sys.argv[1:2] == ["--provider"]:
+        setup_tk()
+        from sublime_mcp.provider_ui import standalone
+
+        if "--json" in sys.argv:
+            current = json.loads(sys.stdin.buffer.read())
+        else:
+            current = providers.load()
+        selected = standalone(current)
+        if "--json" in sys.argv:
+            sys.stdout.buffer.write(json.dumps(selected).encode("utf8"))
+    elif sys.argv[1:2] == ["--review-mcp"]:
         from sublime_mcp.assistant_mcp import serve
 
         serve(sys.argv[2])
     elif sys.argv[1:2] == ["--ask-json"]:
         try:
-            answer = ask_editor(**json.loads(sys.stdin.buffer.read()))
+            answer = editor_request()
             if not answer.strip():
-                raise ValueError("Codex returned an empty response.")
+                raise ValueError("Assistant returned an empty response.")
             result = {"ok": True, "text": answer}
         except Exception as error:
             result = {"ok": False, "text": str(error)}
         sys.stdout.buffer.write(json.dumps(result).encode("utf-8"))
     elif "--ask" in sys.argv:
         try:
-            answer = ask_editor(**json.loads(sys.stdin.buffer.read()))
+            answer = editor_request()
         except Exception as error:
             answer = "Codex error: " + str(error)
         sys.stdout.buffer.write(answer.encode("utf-8"))
