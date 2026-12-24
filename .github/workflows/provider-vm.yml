@@ -31,7 +31,14 @@ jobs:
       - name: Start Ollama on the VM only
         run: |
           docker run -d --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
-          curl -fsS --retry 15 --retry-delay 2 --retry-connrefused http://127.0.0.1:11434/api/version
+          for attempt in {1..30}; do
+            if curl -fsS --max-time 4 http://127.0.0.1:11434/api/version; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs --tail 30 ollama
+          exit 1
       - name: Download model into disposable container
         env:
           MODEL: ${{ matrix.model }}
