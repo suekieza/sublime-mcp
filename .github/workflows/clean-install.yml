@@ -1,8 +1,9 @@
 name: Clean installs
 on:
   workflow_dispatch:
+  pull_request:
   push:
-    branches: ['test/desktop-installs']
+    branches: [main, 'test/desktop-installs']
 permissions:
   contents: read
 jobs:
@@ -11,6 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-15]
+        python: ['3.11', '3.12', '3.13', '3.14']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -19,12 +21,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: ${{ matrix.python }}
       - name: Install Codex CLI
         run: npm install -g @openai/codex
       - name: Test clean profile and Git operations
         if: runner.os != 'Linux'
-        run: python scripts/check_install.py
+        run: python -m scripts.check_install
       - name: Test clean profile and Git operations with a virtual display
         if: runner.os == 'Linux'
-        run: xvfb-run -a python scripts/check_install.py
+        run: xvfb-run -a python -m scripts.check_install
+      - name: Install quality tools after clean install checks
+        if: matrix.python == '3.13'
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Check formatting
+        if: matrix.python == '3.13'
+        run: python -m black --check .
+      - name: Check Python code
+        if: matrix.python == '3.13'
+        run: python -m pylint assistant.py server.py plugins/sublime_text/StudioAssistant.py plugins/sublime_text/SublimeCodexBridge.py scripts sublime_mcp tests

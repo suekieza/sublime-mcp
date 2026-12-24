@@ -1,0 +1,28 @@
+[project]
+name = "sublime-mcp"
+dynamic = ["version"]
+requires-python = ">=3.11"
+
+[tool.black]
+line-length = 88
+target-version = ["py311"]
+extend-exclude = '(^|/)(build|wheelhouse|\.venv)/'
+
+[tool.isort]
+profile = "black"
+known_first_party = ["scripts", "sublime_mcp", "tests"]
+known_third_party = ["sublime", "sublime_plugin", "pythoncom", "win32com"]
+extend_skip = ["build", "wheelhouse", ".venv"]
+
+[tool.pylint.main]
+py-version = "3.11"
+ignore = [".venv", "build", "wheelhouse"]
+persistent = false
+fail-under = 9.5
+fail-on = ["E", "F"]
+
+[tool.pylint.basic]
+good-names = ["i", "j", "k", "ex", "Run", "_", "StudioAssistant", "SublimeCodexBridge"]
+
+[tool.pylint.format]
+max-line-length = 100
