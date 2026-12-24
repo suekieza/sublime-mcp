@@ -213,7 +213,7 @@ def companion(ready=None):
     from sublime_mcp.merge_tools import Repo
     project = Repo(repo)
     win = tk.Tk()
-    win.title("Codex  /  " + Path(repo).name)
+    win.title("Assistant")
     bg, surface, button = "#101319", "#191e27", "#242b37"
     ink, muted, mint = "#eff3fa", "#abb8cc", "#75e1c1"
     font = ("Segoe UI", 10)
@@ -251,7 +251,7 @@ def companion(ready=None):
 
     pin_button = control(header, "Unpin", pin)
     pin_button.pack(side="right")
-    label(win, Path(repo).name or repo, ink, 18, "bold").pack(fill="x", padx=20)
+    label(win, "Assistant", ink, 18, "bold").pack(fill="x", padx=20)
     label(win, repo, muted, 9).pack(fill="x", padx=20, pady=(0, 14))
     badge = label(win, "Checking branch...", mint, 10, "bold")
     badge.pack(fill="x", padx=20, pady=(0, 10))
@@ -440,7 +440,7 @@ def companion(ready=None):
             show(exc, "error")
             return
         dialog = tk.Toplevel(win, bg=bg)
-        dialog.title(name + "  /  " + Path(repo).name)
+        dialog.title("Assistant  /  " + name)
         dialog.transient(win)
         dialog.geometry("600x420")
         dialog.minsize(460, 330)
