@@ -1,0 +1,45 @@
+#!/bin/sh
+# Check outgoing snapshots, including files removed by later commits.
+set -eu
+export LC_ALL=C
+block() {
+    echo "Push blocked at $1 ($2). Inspect locally and remove sensitive data from outgoing history." >&2
+    exit 1
+}
+
+sensitive='(^|/)(\.env(\..*)?|\.envrc|\.codex|\.ssh|\.aws|\.netrc|\.pypirc|auth\.json|credentials[^/]*\.json|secrets\.[^/]*|id_(rsa|ed25519|ecdsa)[^/]*|[^/]+\.(local\.toml|local\.json|key|pem|pfx|p12|jks|keystore|crt|cer|log|sublime-workspace))(/|$)'
+tokens='-----BEGIN ([A-Z0-9 ]+ )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|ASIA[A-Z0-9]{16}|(github_pat_|gh[pousr]_|glpat-|sk-|xox[baprs]-|AIza|npm_|pypi-|hf_)[A-Za-z0-9_-]{18,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'
+literal='(password|passwd|api[_-]?key|secret|access[_-]?token|auth[_-]?token|client[_-]?secret)["'\'']?[[:space:]]*[:=][[:space:]]*["'\''][A-Za-z0-9+_./=-]{8,}|https?://[^/[:space:]]+:[^/[:space:]]+@|[A-Z]:[\\/]+Users[\\/]|/(Users|home)/[a-z0-9_.-]+/'
+while read -r local_ref tip remote_ref old; do
+    case "$tip" in *[!0]*) ;; *) continue ;; esac
+    if [ "$(git cat-file -t "$tip")" = tag ]; then
+        tag=$(git cat-file tag "$tip")
+        if printf '%s\n' "$tag" | grep -Eiq -e "$tokens" -e "$literal"; then
+            block "$tip" "tag message"
+        fi
+    fi
+    range=$tip
+    case "$old" in
+        *[!0]*) if git cat-file -e "$old^{commit}" 2>/dev/null; then range="$old..$tip"; fi ;;
+    esac
+    if command -v gitleaks >/dev/null 2>&1; then
+        gitleaks git --redact=100 --log-opts="$range" . </dev/null
+    fi
+    commits=$(git rev-list "$range" --)
+    for sha in $commits; do
+        paths=$(git ls-tree -r --name-only "$sha")
+        if printf '%s\n' "$paths" | grep -Ei "$sensitive" | grep -Eivq '(^|/)\.env\.(example|sample)$'; then
+            block "$sha" "sensitive filename"
+        fi
+        message=$(git show -s --format=%B "$sha")
+        if printf '%s\n' "$message" | grep -Eiq -e "$tokens" -e "$literal"; then
+            block "$sha" "commit message"
+        fi
+        if git grep --no-textconv -I -i -E -q -e "$tokens" -e "$literal" "$sha" --; then
+            block "$sha" "possible credential or private path"
+        else
+            status=$?
+            [ "$status" -eq 1 ] || exit "$status"
+        fi
+    done
+done

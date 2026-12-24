@@ -263,3 +263,24 @@ Run `python -m black .` to apply formatting. CI tests clean installs on
 Windows, Linux and macOS with Python 3.11 through 3.14 on pull requests
 and pushes to main. Formatting and lint checks run on Python 3.13. Pylint requires at least 9.5/10
 and fails on errors or fatal diagnostics regardless of score.
+
+## Protecting private data
+
+Keep local credentials and logs out of commits. Share the release ZIPs
+instead of copying the entire checkout. Use your GitHub no-reply email
+for commits if you want to keep your email address private.
+
+For a new clone using the default Git hooks directory, review
+`.githooks/pre-push` and install it from Git Bash or a Unix shell.
+If a pre-push hook already exists, integrate the checks with it first.
+
+```sh
+hook=$(git rev-parse --git-path hooks/pre-push)
+test -e "$hook" || (cp .githooks/pre-push "$hook" && chmod +x "$hook")
+```
+
+The hook checks outgoing commits for sensitive filenames, common credential
+patterns and private paths. It also runs Gitleaks when available on PATH.
+Refresh the installed copy after reviewing changes to the hook.
+GitHub Actions runs a separate full-history Gitleaks scan on pushes and
+pull requests. CI runs after upload, so check sensitive changes locally first.
