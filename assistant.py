@@ -143,7 +143,49 @@ def branch_report(repo, action):
     return "\n".join(lines)
 
 
-def companion():
+def open_window(root, ready):
+    """Ask the interactive desktop to open the GUI using its own environment."""
+    import pythoncom
+    from win32com.client import Dispatch, VARIANT
+    from win32com.shell import shell, shellcon
+    windows = Dispatch("Shell.Application").Windows()
+    try:
+        handle = VARIANT(pythoncom.VT_BYREF | pythoncom.VT_I4, 0)
+        desktop = windows.FindWindowSW(0, pythoncom.Empty, shellcon.SWC_DESKTOP,
+                                       handle, shellcon.SWFO_NEEDDISPATCH)
+        if isinstance(desktop, tuple):
+            desktop = desktop[0]
+        provider = desktop._oleobj_.QueryInterface(pythoncom.IID_IServiceProvider)
+        browser = provider.QueryService(shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
+        view = browser.QueryActiveShellView()
+        background = view.GetItemObject(shellcon.SVGIO_BACKGROUND, pythoncom.IID_IDispatch)
+        app = Dispatch(background).Application
+    except Exception as exc:
+        trace("Desktop lookup: " + str(exc))
+        app = next((w.Document.Application for w in windows
+                    if Path(w.FullName).name.lower() == "explorer.exe"), None)
+        if app is None:
+            raise RuntimeError("Open a File Explorer window and try again.") from exc
+    exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
+    args = subprocess.list2cmdline([str(ROOT / "assistant.py"), "--window", str(ready)])
+    app.ShellExecute(str(exe), args, str(root), "open", 1)
+
+
+def launch_companion():
+    import time
+    with tempfile.TemporaryDirectory(prefix="merge-start-") as temp:
+        ready = Path(temp) / "ready"
+        trace("Requesting desktop window")
+        open_window(Path.cwd(), ready)
+        deadline = time.monotonic() + 15
+        while not ready.exists():
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Window startup not confirmed. See build/merge-startup.log.")
+            time.sleep(0.05)
+        trace("Window ready. Returning control to Merge")
+
+
+def companion(ready=None):
     trace("Starting companion in " + os.getcwd())
     # Windows virtual environments can miss the base interpreter's Tcl library.
     for name in ("tcl", "tk"):
@@ -543,7 +585,11 @@ def companion():
     win.bind("<F5>", refresh)
     win.bind("<FocusIn>", lambda event: refresh() if event.widget == win else None)
     win.after(2500, tick)
-    win.after(200, lambda: trace("Window state: " + win.state()))
+    def initialized():
+        trace("Window state: " + win.state())
+        if ready is not None and ready.parent.exists():
+            ready.touch()
+    win.after(200, initialized)
     win.mainloop()
     trace("Closed")
 
@@ -557,7 +603,10 @@ if __name__ == "__main__":
         sys.stdout.buffer.write(answer.encode("utf-8"))
     else:
         try:
-            companion()
+            if "--launch" in sys.argv:
+                launch_companion()
+            else:
+                companion(Path(sys.argv[2]) if sys.argv[1:2] == ["--window"] else None)
         except Exception as exc:
             trace(repr(exc))
             if os.name == "nt":

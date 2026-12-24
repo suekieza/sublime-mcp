@@ -1,4 +1,4 @@
-﻿import json
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -61,19 +61,20 @@ class ToolTests(unittest.TestCase):
 
 
 class LauncherTests(unittest.TestCase):
-    def test_merge_launch_runs_in_calling_process(self):
-        import runpy
-        import tkinter
-        with patch.object(sys, "argv", [assistant.__file__, "--launch"]), \
-                patch.object(server, "git", return_value="test-repo"), \
-                patch.object(tkinter, "Tk") as window, \
-                patch.object(tkinter, "Label"), patch.object(tkinter, "Frame"), \
-                patch.object(tkinter, "Button"), patch.object(tkinter, "Entry"), \
-                patch("tkinter.scrolledtext.ScrolledText"), patch("threading.Thread"), \
-                patch.object(subprocess, "Popen") as spawn, patch.object(Path, "open"):
-            runpy.run_path(assistant.__file__, run_name="__main__")
-            window.return_value.mainloop.assert_called_once()
-            spawn.assert_not_called()
+    def test_merge_launch_releases_command(self):
+        def start(root, ready):
+            self.assertEqual(root, Path.cwd())
+            ready.touch()
+        with patch.object(assistant, "open_window", side_effect=start) as launch, patch.object(assistant, "trace"):
+            assistant.launch_companion()
+        launch.assert_called_once()
+
+    def test_window_failure_is_reported(self):
+        with patch.object(assistant, "open_window"), patch.object(assistant, "trace"), patch(
+                "time.monotonic", side_effect=[0, 16]):
+            with self.assertRaises(TimeoutError):
+                assistant.launch_companion()
+
 
 class BranchTests(unittest.TestCase):
     def test_compare(self):
