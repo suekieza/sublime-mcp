@@ -1,33 +1,46 @@
+"""Git integration tests for the Merge companion."""
+
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
 from sublime_mcp.merge_tools import Repo
 
 
 class Operations(unittest.TestCase):
+    """Exercise repository actions against a disposable origin and clone."""
+
     def setUp(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self.origin = Repo(d.name)
+        d = self.enterContext(tempfile.TemporaryDirectory())
+        self.origin = Repo(d)
         self.origin.git("init", "-b", "main")
         self.commit(self.origin, "base")
         self.origin.git("clone", ".", "work")
-        self.r = Repo(Path(d.name) / "work")
+        self.r = Repo(Path(d) / "work")
         self.git = self.r.git
         bridge = patch("sublime_mcp.server.bridge", return_value=[])
         self.bridge = bridge.start()
         self.addCleanup(bridge.stop)
 
     def commit(self, r, content):
+        """Record a change without depending on the user's Git identity."""
         (r.root / "file").write_text(content)
         r.git("add", "file")
-        r.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-              "commit", "-m", content)
+        r.git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-m",
+            content,
+        )
 
     def test_checkout_and_recovery(self):
+        """Block unsafe switches and recover the previous commit on a new branch."""
         self.git("branch", "topic")
-        self.bridge.return_value = [{"views":[{"path":None, "dirty":True}]}]
+        self.bridge.return_value = [{"views": [{"path": None, "dirty": True}]}]
         self.assertRaises(ValueError, self.r.checkout, "refs/heads/topic")
         self.bridge.return_value = []
         self.r.checkout("refs/heads/topic")
@@ -36,11 +49,14 @@ class Operations(unittest.TestCase):
         self.assertIn("+work", self.r.compare("refs/heads/main", "refs/heads/topic"))
         point = self.r.recovery()[0].split()[0]
         self.r.recover(point, "rescue/test")
-        self.assertEqual(self.git("rev-parse", "rescue/test"), self.git("rev-parse", "main"))
+        self.assertEqual(
+            self.git("rev-parse", "rescue/test"), self.git("rev-parse", "main")
+        )
         self.assertEqual(self.git("branch", "--show-current"), "topic")
         self.assertRaises(ValueError, self.r.recover, point, "rescue/test")
 
     def test_stash(self):
+        """Preserve untracked files and staged state when restoring a stash."""
         path = self.r.root / "new"
         path.write_text("extra")
         (self.r.root / "file").write_text("staged")
@@ -58,6 +74,7 @@ class Operations(unittest.TestCase):
         self.assertRaises(ValueError, self.r.apply, oid)
 
     def test_review(self):
+        """Report sensitive filenames and block a divergent checkout."""
         self.assertEqual(self.r.health()[0], "green")
         (self.r.root / ".env").write_text("test")
         self.git("add", ".env")
@@ -68,7 +85,9 @@ class Operations(unittest.TestCase):
         self.git("fetch", "origin")
         self.assertEqual(self.r.health()[0], "red")
         self.assertRaises(ValueError, self.r.checkout, "refs/remotes/origin/main")
+
     def test_large_staged(self):
+        """Return the end of a staged file larger than a model request."""
         text = "a" * 180000 + "final"
         (self.r.root / "file").write_text(text)
         self.git("add", "file")

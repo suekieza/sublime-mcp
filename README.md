@@ -20,9 +20,11 @@ a permanent writable folder. Double-click **Install-Assistant.cmd**, select
 **Install** and follow the Codex sign-in prompt. Restart both apps and
 use Ctrl+Alt+Space. Each user signs in with their own account.
 
-If Python 3.13 is missing, the launcher offers a per-user installation
-through WinGet. Otherwise install Python 3.13 with pip and Tcl/Tk from
-python.org. The installer creates a private .venv, installs pinned packages
+The launcher reuses an existing Python 3.11+ installation with pip, venv
+and Tcl/Tk. Set `$env:PYTHON` to the full path of a Python executable in
+PowerShell to select it explicitly for setup. If no compatible Python is
+found automatically, Windows offers to install Python 3.13 through WinGet.
+The installer creates a private .venv, installs pinned packages
 with pip, configures both plugins and the bridge, and registers the sublime
 MCP server. No global pip packages are needed.
 
@@ -44,7 +46,9 @@ directories are required. Portable Sublime installations need manual setup.
 For offline pip installation, place matching wheels in a **wheelhouse**
 directory next to the launcher. When present, this directory is the only
 pip source. On a connected Windows PC with the same Python version and
-architecture, prepare it with the following command.
+architecture, prepare it with the following command. The bundled Windows
+x64 archive targets CPython 3.13. For a different Python version, use the
+source ZIP and change the version in the download command to match.
 
 ```powershell
 py -3.13 -m pip download --only-binary=:all: -r requirements.txt -d wheelhouse
@@ -56,16 +60,16 @@ features still need network access unless already provisioned locally.
 
 ### macOS and Linux
 
-Install Git, Codex CLI, Sublime Text 4 and Sublime Merge. Use Python 3.13
+Install Git, Codex CLI, Sublime Text 4 and Sublime Merge. Use Python 3.11+
 with venv, pip and Tk support. On Linux the GUI requires a graphical session.
 Run these commands from the permanent source directory, as your normal user.
 
 ```sh
-python3.13 -c 'import tkinter, venv'
+python3 -c 'import tkinter, venv'
 sh Install-Assistant.sh install
 ```
 
-Use `PYTHON=/path/to/python3.13 sh Install-Assistant.sh install` to choose
+Use `PYTHON=/path/to/python3 sh Install-Assistant.sh install` to choose
 an interpreter. The same launcher supports update, repair, diagnostics
 and uninstall. To register without interactive login, add `--no-login`.
 Sign in with `codex login` before using AI features.
@@ -147,9 +151,9 @@ request files in %LOCALAPPDATA%/SublimeCodexBridge or ~/.cache/SublimeCodexBridg
 and trusts processes with write access there. Buffer text and Git output can
 reach your client, so avoid sharing secrets. No HTTP listener is required.
 
-Run `python scripts/check_install.py` with Python 3.13, Git, Codex CLI and
+Run `python -m scripts.check_install` with Python 3.11+, Git, Codex CLI and
 a desktop display to test a fresh copy in a temporary profile. Use
-`xvfb-run -a python3.13 scripts/check_install.py` on headless Linux.
+`xvfb-run -a python3 -m scripts.check_install` on headless Linux.
 This installs dependencies from the package index, registers MCP, runs the
 tests, repairs a missing plugin and uninstalls. It skips account login and
 live Sublime automation. The workflow uses disposable hosted runners.
@@ -243,3 +247,19 @@ every 2.5 seconds while visible and idle. Use F5 or Refresh for an immediate
 check. Earlier activity, chat and open previews remain snapshots. The
 window stays attached to its original repository. Refresh never fetches,
 runs AI, or repeats a write operation.
+
+## Python quality checks
+
+Use Python 3.11+ in a development virtual environment. From the repository root run
+
+```sh
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python -m black --check .
+python -m pylint assistant.py server.py plugins/sublime_text/StudioAssistant.py plugins/sublime_text/SublimeCodexBridge.py scripts sublime_mcp tests
+python -m unittest discover
+```
+
+Run `python -m black .` to apply formatting. CI tests clean installs on
+Windows, Linux and macOS with Python 3.11 through 3.14 on pull requests
+and pushes to main. Formatting and lint checks run on Python 3.13. Pylint requires at least 9.5/10
+and fails on errors or fatal diagnostics regardless of score.

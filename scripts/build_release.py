@@ -1,4 +1,5 @@
-"""Build the Windows archive from source, without local settings or environments."""
+"""Build a source or Windows archive from source, without local settings or environments."""
+
 import argparse
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -7,19 +8,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(wheels=None):
-    sources = [ROOT / name for name in (
-        "Install-Assistant.cmd", "Install-Assistant.sh", "scripts/Update-Sublime-Text.cmd", "README.md", "requirements.txt", "assistant.py", "server.py"
-    )]
+    """Package the source and optional wheels, verifying the archive before publication."""
+    sources = [
+        ROOT / name
+        for name in (
+            "Install-Assistant.cmd",
+            "Install-Assistant.sh",
+            "scripts/Update-Sublime-Text.cmd",
+            "README.md",
+            "requirements.txt",
+            "requirements-dev.txt",
+            "pyproject.toml",
+            "assistant.py",
+            "server.py",
+        )
+    ]
     for folder in ("sublime_mcp", "plugins/sublime_text", "scripts", "tests"):
         sources.extend(sorted((ROOT / folder).glob("*.py")))
     output = ROOT / "build"
     output.mkdir(exist_ok=True)
-    filename = "Sublime-Assistant-Windows-x64.zip" if wheels else "Sublime-Assistant-source.zip"
+    filename = (
+        "Sublime-Assistant-Windows-x64.zip"
+        if wheels
+        else "Sublime-Assistant-source.zip"
+    )
     target = output / filename
     temp = target.with_suffix(".tmp")
     with ZipFile(temp, "w", compression=ZIP_DEFLATED) as archive:
         for path in sources:
-            archive.write(path, "Sublime-Assistant/" + path.relative_to(ROOT).as_posix())
+            archive.write(
+                path, "Sublime-Assistant/" + path.relative_to(ROOT).as_posix()
+            )
         if wheels:
             packages = sorted(wheels.glob("*.whl"))
             if not packages:
@@ -35,5 +54,9 @@ def build(wheels=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wheelhouse", type=Path, help="Windows x64 Python 3.13 wheels")
+    parser.add_argument(
+        "--wheelhouse",
+        type=Path,
+        help="Windows x64 wheels for the target Python version",
+    )
     print(build(parser.parse_args().wheelhouse))

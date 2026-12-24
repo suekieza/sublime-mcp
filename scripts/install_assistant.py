@@ -1,58 +1,97 @@
 """Per-user desktop setup. Only the standard library is needed to start."""
+
 import argparse
 import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(root))
-from sublime_mcp.platforms import codex_path, layout
+from sublime_mcp.platforms import (  # pylint: disable=wrong-import-position  # bootstrap from checkout
+    codex_path,
+    layout,
+)
 
-base, text_app, merge_app, keymap, interpreter = layout(sys.platform, Path.home(), os.environ)
+from scripts.runtime_check import (
+    check_version,
+    check_wheels,
+)  # pylint: disable=wrong-import-position
+
+base, text_app, merge_app, keymap, interpreter = layout(
+    sys.platform, Path.home(), os.environ
+)
 python = root / ".venv" / interpreter
-bridge = text_app + "/Packages/User/SublimeCodexBridge.py"
-state_name = "StudioAssistant/install.json"
+BRIDGE = text_app + "/Packages/User/SublimeCodexBridge.py"
+STATE_NAME = "StudioAssistant/install.json"
 actions = ("install", "update", "repair", "diagnostics", "uninstall", "update-text")
 
 
 def files():
-    result = {bridge: (root / "plugins/sublime_text/SublimeCodexBridge.py").read_bytes()}
+    """Generate application-relative package files for the current checkout."""
+    result = {
+        BRIDGE: (root / "plugins/sublime_text/SublimeCodexBridge.py").read_bytes()
+    }
     for app in (text_app, merge_app):
         prefix = app + "/Packages/StudioAssistant/"
 
-        def write(name, value):
-            result[prefix + name] = json.dumps(value, indent=2).encode()
+        def write(name, value, folder=prefix):
+            result[folder + name] = json.dumps(value, indent=2).encode()
 
         if app == text_app:
-            result[prefix + "StudioAssistant.py"] = (root / "plugins/sublime_text/StudioAssistant.py").read_bytes()
+            result[prefix + "StudioAssistant.py"] = (
+                root / "plugins/sublime_text/StudioAssistant.py"
+            ).read_bytes()
             write("StudioAssistant.sublime-settings", {"root": str(root)})
             action = {"command": "studio_assistant"}
         else:
-            launch = " ".join(shlex.quote(p.as_posix()) for p in (python, root / "assistant.py"))
-            action = {"command": "git", "args": {"argv": [
-                "-c", "alias.studiochat=!" + launch + " --launch", "studiochat"]}}
-        write("Default.sublime-commands", [dict(action, caption="Codex: Ask Assistant")])
+            launch = " ".join(
+                shlex.quote(p.as_posix()) for p in (python, root / "assistant.py")
+            )
+            action = {
+                "command": "git",
+                "args": {
+                    "argv": [
+                        "-c",
+                        "alias.studiochat=!" + launch + " --launch",
+                        "studiochat",
+                    ]
+                },
+            }
+        write(
+            "Default.sublime-commands", [dict(action, caption="Codex: Ask Assistant")]
+        )
         keys = [dict(action, keys=["ctrl+alt+space"])]
         if app == text_app:
-            send = ["ctrl+enter"] + (["super+enter"] if sys.platform == "darwin" else [])
+            send = ["ctrl+enter"] + (
+                ["super+enter"] if sys.platform == "darwin" else []
+            )
             for shortcut in send:
-                keys.append({"keys": [shortcut], "command": "studio_chat_send",
-                             "context": [{"key": "setting.studio_composer", "operand": True}]})
+                keys.append(
+                    {
+                        "keys": [shortcut],
+                        "command": "studio_chat_send",
+                        "context": [
+                            {"key": "setting.studio_composer", "operand": True}
+                        ],
+                    }
+                )
         write(f"Default ({keymap}).sublime-keymap", keys)
     return result
 
 
 def digest(data):
+    """Identify package content independently of Windows line endings."""
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def installed(name, data):
+    """Compare the installed file with its generated contents."""
     path = base / name
     if not path.is_file():
         return False
@@ -61,9 +100,16 @@ def installed(name, data):
 
 
 def original_text_file(name, data):
+    """Recognize shipped versions that predate installation ownership tracking."""
     prefix = text_app + "/Packages/StudioAssistant/"
+    if name == BRIDGE:
+        return (
+            digest(data)
+            == "269e79f827036056496bf1e2e60015638c04e85b3d278e9e427f0fdb9bd7ff35"
+        )
     if name == prefix + "StudioAssistant.py":
         return digest(data) in {
+            "2f5a93bfec3a2cb71392722fbf2cddd902a8474fa0a18da022db7fc7b5a542cf",
             "8d301b884086f5d9e0b40898b5bf03f135c19dd0e28f13f905cf27c928de0acb",
             "8de27915c2acffd844e604ff37a9a6bda652dabd22b55b55f91ee33f6563a9f9",
         }
@@ -74,14 +120,16 @@ def original_text_file(name, data):
 
 
 def load():
-    path = base / state_name
+    """Read the current user's installation record or initialize an empty one."""
+    path = base / STATE_NAME
     if not path.exists():
         return {"files": {}, "mcp": False}
     return json.loads(path.read_text(encoding="utf8"))
 
 
 def store(state):
-    path = base / state_name
+    """Atomically replace the installation record."""
+    path = base / STATE_NAME
     path.parent.mkdir(exist_ok=True, parents=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, indent=2), encoding="utf8")
@@ -89,20 +137,33 @@ def store(state):
 
 
 def install(text_only=False):
+    """Preflight file ownership before copying any plugins or key bindings."""
     if not python.is_file():
         raise RuntimeError("Python environment is missing.")
     state = load()
     managed = state["files"]
     targets = files()
     if text_only:
-        targets = {k: v for k, v in targets.items() if k.startswith(text_app + "/Packages/StudioAssistant/")}
+        targets = {
+            k: v
+            for k, v in targets.items()
+            if k.startswith(text_app + "/Packages/StudioAssistant/")
+        }
     for name, data in targets.items():
         path = base / name
-        if path.exists() and not installed(name, data) and digest(path.read_bytes()) != managed.get(name):
+        if (
+            path.exists()
+            and not installed(name, data)
+            and digest(path.read_bytes()) != managed.get(name)
+        ):
             if name not in managed and original_text_file(name, path.read_bytes()):
-                state.setdefault("originals", {})[name] = base64.b64encode(path.read_bytes()).decode()
+                state.setdefault("originals", {})[name] = base64.b64encode(
+                    path.read_bytes()
+                ).decode()
                 continue
-            raise RuntimeError(f"Preserved a different file at {path}. Back it up and move it before installing.")
+            raise RuntimeError(
+                f"Preserved a different file at {path}. Back it up and move it before installing."
+            )
     for name, data in targets.items():
         path = base / name
         if installed(name, data):
@@ -116,14 +177,25 @@ def install(text_only=False):
 
 
 def command(*args, capture=False):
-    p = subprocess.run(args, cwd=root, capture_output=capture, text=True,
-                       encoding="utf8", errors="replace")
+    """Run a setup command from the checkout and raise on failure."""
+    p = subprocess.run(
+        args,
+        check=False,
+        cwd=root,
+        capture_output=capture,
+        text=True,
+        encoding="utf8",
+        errors="replace",
+    )
     if p.returncode:
-        raise RuntimeError(f"{Path(args[0]).name} {args[1]} failed (exit {p.returncode}).")
+        raise RuntimeError(
+            f"{Path(args[0]).name} {args[1]} failed (exit {p.returncode})."
+        )
     return p.stdout
 
 
 def codex():
+    """Resolve the CLI or report how to repair a missing installation."""
     exe = codex_path()
     if not exe:
         raise RuntimeError("Install Codex CLI with codex on PATH, then run Repair.")
@@ -131,18 +203,23 @@ def codex():
 
 
 def registration():
+    """Locate the sublime entry in the active Codex profile."""
     entries = json.loads(command(codex(), "mcp", "list", "--json", capture=True))
     return next((item for item in entries if item["name"] == "sublime"), None)
 
 
 def matches(item, folder):
+    """Check the transport and both executable paths against one checkout."""
     transport = item.get("transport", {})
-    return (transport.get("type") == "stdio"
-            and Path(transport.get("command") or "") == folder / ".venv" / interpreter
-            and [Path(a) for a in transport.get("args", [])] == [folder / "server.py"])
+    return (
+        transport.get("type") == "stdio"
+        and Path(transport.get("command") or "") == folder / ".venv" / interpreter
+        and [Path(a) for a in transport.get("args", [])] == [folder / "server.py"]
+    )
 
 
 def register():
+    """Register this checkout while preserving unrelated server configurations."""
     item = registration()
     state = load()
     if item:
@@ -150,14 +227,22 @@ def register():
             print("Existing sublime MCP registration retained.")
             return
         old = Path(state.get("mcp") or root)
-        if not (state.get("mcp") and old != root and not old.exists() and matches(item, old)):
-            raise RuntimeError("Existing sublime MCP registration differs or is disabled. Preserved it. Check codex mcp get sublime.")
-    command(codex(), "mcp", "add", "sublime", "--", str(python), str(root / "server.py"))
+        if not (
+            state.get("mcp") and old != root and not old.exists() and matches(item, old)
+        ):
+            raise RuntimeError(
+                "Existing sublime MCP registration differs or is disabled. "
+                "Preserved it. Check codex mcp get sublime."
+            )
+    command(
+        codex(), "mcp", "add", "sublime", "--", str(python), str(root / "server.py")
+    )
     state["mcp"] = str(root)
     store(state)
 
 
 def uninstall():
+    """Remove owned files only when unchanged and restore previous versions."""
     state = load()
     if state.get("mcp"):
         item = registration()
@@ -187,14 +272,19 @@ def uninstall():
         del state["files"][name]
         store(state)
     if not state["files"]:
-        (base / state_name).unlink(missing_ok=True)
+        (base / STATE_NAME).unlink(missing_ok=True)
     print("Checkout, Python environment and Codex sign-in retained.")
 
 
 def verify_env():
-    command(str(python), "-c", """import sys, importlib.metadata as meta
+    """Check interpreter, package pins, imports and dependency consistency."""
+    command(
+        str(python),
+        "-c",
+        """import sys, importlib.metadata as meta
 from pathlib import Path
-assert sys.version_info[:2] == (3,13)
+from scripts.runtime_check import check_version
+check_version(sys.version_info)
 for line in Path('requirements.txt').read_text().splitlines():
     if line.startswith('pywin32==') and sys.platform != 'win32':
         continue
@@ -206,17 +296,21 @@ from sublime_mcp import server, assistant, merge_tools
 if sys.platform == 'win32':
     import win32com.client
     assert Path(sys.executable).with_name('pythonw.exe').is_file()
-""", capture=True)
+""",
+        capture=True,
+    )
     command(str(python), "-m", "pip", "check", capture=True)
 
 
 def environment(repair):
+    """Create or repair the private virtual environment using the base interpreter."""
     try:
         verify_env()
         if not repair:
             return
     except (RuntimeError, OSError):
         pass
+    check_wheels(root / "wheelhouse", sys.version_info)
     runtime = Path(sys._base_executable)
     command(str(runtime), "-m", "venv", str(root / ".venv"))
     args = ["--force-reinstall"] if repair else []
@@ -229,7 +323,9 @@ def environment(repair):
 
 
 def diagnostics(login=True):
+    """Report all failed setup checks together."""
     errors = []
+
     def check(label, test):
         try:
             if test() is False:
@@ -238,25 +334,40 @@ def diagnostics(login=True):
         except (RuntimeError, ValueError, OSError) as exc:
             print("[CHECK]", label, "-", exc)
             errors.append(label)
+
     check("Git", lambda: command("git", "--version", capture=True))
-    check("Python 3.13, dependencies, Tk and MCP imports", verify_env)
+    check("Python 3.11+, dependencies, Tk and MCP imports", verify_env)
     if login:
-        check("Codex sign-in", lambda: command(codex(), "login", "status", capture=True))
+        check(
+            "Codex sign-in", lambda: command(codex(), "login", "status", capture=True)
+        )
+
     def registered():
         item = registration()
         return bool(item and matches(item, root) and item.get("enabled", True))
+
     check("Codex sublime MCP", registered)
     for name, data in files().items():
-        check(name, lambda: installed(name, data))
+        check(name, lambda n=name, d=data: installed(n, d))
     if errors:
-        raise RuntimeError(f"{len(errors)} check(s) need attention. Review the messages above.")
-    print("Configuration checks passed. Restart Sublime Text and Merge after installation.")
+        raise RuntimeError(
+            f"{len(errors)} check(s) need attention. Review the messages above."
+        )
+    print(
+        "Configuration checks passed. Restart Sublime Text and Merge after installation."
+    )
 
 
 def main():
+    """Dispatch a command-line action or show the interactive installer menu."""
+    check_version(sys.version_info)
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=(*actions, "menu"), nargs="?", default="menu")
-    parser.add_argument("--no-login", action="store_true", help="Skip interactive authentication and its check")
+    parser.add_argument(
+        "--no-login",
+        action="store_true",
+        help="Skip interactive authentication and its check",
+    )
     args = parser.parse_args()
     action = args.action
     if action == "menu":
@@ -266,8 +377,12 @@ def main():
         choice = input("Choose 1-6 [1] or Q to quit: ").strip() or "1"
         if choice not in ("1", "2", "3", "4", "5", "6"):
             return
-        action = actions[int(choice)-1]
-        if action == "uninstall" and input("Remove installer-managed files and registration? [y/N] ").lower() != "y":
+        action = actions[int(choice) - 1]
+        if (
+            action == "uninstall"
+            and input("Remove installer-managed files and registration? [y/N] ").lower()
+            != "y"
+        ):
             return
     if action == "update-text":
         install(text_only=True)
@@ -283,7 +398,10 @@ def main():
         codex()
         install()
         register()
-        if not args.no_login and subprocess.run([codex(), "login", "status"]).returncode:
+        if (
+            not args.no_login
+            and subprocess.run([codex(), "login", "status"], check=False).returncode
+        ):
             command(codex(), "login")
     diagnostics(not args.no_login)
 

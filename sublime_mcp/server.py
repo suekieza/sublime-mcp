@@ -1,16 +1,18 @@
 """Local Sublime integration over MCP stdio."""
 
 import json
-from sublime_mcp import workspace
 import os
-from pathlib import Path
 import shutil
-import sys
 import subprocess
+import sys
 import time
-from typing import Literal
 import uuid
+from pathlib import Path
+from typing import Literal
+
 from mcp.server.fastmcp import FastMCP
+
+from sublime_mcp import workspace
 
 mcp = FastMCP("sublime")
 folder = (
@@ -20,12 +22,13 @@ folder = (
 
 
 def bridge(op, **args):
+    """Exchange a single expiring request with the Sublime Text plugin."""
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     req = folder / (uuid.uuid4().hex + ".req")
     tmp = req.with_suffix(".writing")
     reply = Path(str(req) + ".out")
     tmp.write_text(
-        json.dumps(dict(op=op, expires=time.time() + 7, **args)), encoding="utf8"
+        json.dumps({"op": op, "expires": time.time() + 7, **args}), encoding="utf8"
     )
     tmp.replace(req)
     try:
@@ -58,7 +61,8 @@ def editor_open(path: str, line: int = 1):
 
 @mcp.tool()
 def editor_read(view_id: int = 0, start: int = 0, limit: int = 30000):
-    """Read unsaved text, selection offsets and available diagnostic regions. Zero selects active tab."""
+    """Read unsaved text, selection offsets and available diagnostic regions. Zero
+    selects active tab."""
     return bridge(
         "read", view_id=view_id, start=max(start, 0), limit=max(1, min(limit, 100000))
     )
@@ -66,10 +70,13 @@ def editor_read(view_id: int = 0, start: int = 0, limit: int = 30000):
 
 @mcp.tool()
 def editor_replace(view_id: int, revision: int, start: int, end: int, text: str):
-    """Edit an unsaved buffer using editor_read id and revision. Equal offsets insert. Does not save."""
+    """Edit an unsaved buffer using editor_read id and revision. Equal offsets
+    insert. Does not save."""
     if view_id <= 0:
         raise ValueError("Explicit view id required")
-    return bridge("replace", **locals())
+    return bridge(
+        "replace", view_id=view_id, revision=revision, start=start, end=end, text=text
+    )
 
 
 @mcp.tool()
@@ -86,15 +93,18 @@ def editor_command(
         "redo",
     ],
 ):
-    """Run a selected editor action. expand_selection selects lines. show_overlay opens Go To Line."""
-    return bridge("command", **locals())
+    """Run a selected editor action. expand_selection selects lines. show_overlay
+    opens Go To Line."""
+    return bridge("command", view_id=view_id, command=command)
 
 
 def git(repo, *args, codes=(0,)):
+    """Run Git in a resolved directory and surface unexpected failures."""
     p = subprocess.run(
         ["git", "--no-pager", "-C", str(Path(repo).resolve(strict=True)), *args],
         stdin=subprocess.DEVNULL,
         capture_output=True,
+        check=False,
         encoding="utf8",
         errors="replace",
         timeout=90,
@@ -106,6 +116,7 @@ def git(repo, *args, codes=(0,)):
 
 
 def branch_name(repo, branch):
+    """Validate a literal branch name before building a ref."""
     if not branch or branch.startswith(("-", "@{")) or branch == "HEAD":
         raise ValueError("Expected a literal branch name")
     git(repo, "check-ref-format", "refs/heads/" + branch)
@@ -119,7 +130,8 @@ def merge_open(
     target: str = "",
     line: int = 1,
 ):
-    """Open repository in Sublime Merge. For log/blame supply a file. Search uses current Merge window, e.g. commit hash."""
+    """Open repository in Sublime Merge. For log/blame supply a file. Search uses
+    current Merge window, e.g. commit hash."""
     root = Path(git(repo, "rev-parse", "--show-toplevel"))
     args = [str(root)]
     if action in ("log", "blame"):
@@ -133,8 +145,11 @@ def merge_open(
     exe = shutil.which("smerge") or (
         r"C:\Program Files\Sublime Merge\smerge.exe"
         if os.name == "nt"
-        else "/Applications/Sublime Merge.app/Contents/SharedSupport/bin/smerge"
-        if sys.platform == "darwin" else "/opt/sublime_merge/smerge"
+        else (
+            "/Applications/Sublime Merge.app/Contents/SharedSupport/bin/smerge"
+            if sys.platform == "darwin"
+            else "/opt/sublime_merge/smerge"
+        )
     )
     subprocess.run(
         [exe, *args],
@@ -155,23 +170,24 @@ def git_review(
     ] = "status",
 ):
     """Inspect a trusted Git checkout or refresh its origin remote refs."""
-    options = dict(
-        status=["status", "-sb"],
-        branches=["branch", "-avv"],
-        log=["log", "--oneline", "--decorate", "-40"],
-        diff=["diff", "--no-ext-diff"],
-        staged=["diff", "--cached", "--no-ext-diff"],
-        conflicts=["ls-files", "-u"],
-        reflog=["reflog", "-30", "--date=iso"],
-        fetch=["fetch", "origin"],
-    )
+    options = {
+        "status": ["status", "-sb"],
+        "branches": ["branch", "-avv"],
+        "log": ["log", "--oneline", "--decorate", "-40"],
+        "diff": ["diff", "--no-ext-diff"],
+        "staged": ["diff", "--cached", "--no-ext-diff"],
+        "conflicts": ["ls-files", "-u"],
+        "reflog": ["reflog", "-30", "--date=iso"],
+        "fetch": ["fetch", "origin"],
+    }
     result = git(repo, *options[action])
     return result[:60000] + ("\n[truncated]" if len(result) > 60000 else "")
 
 
 @mcp.tool()
 def safe_checkout(repo: str, branch: str, apply: bool = False):
-    """Fetch origin and compare. With apply, track a remote branch and fast-forward only. Refuse dirty, divergent or differently tracked branches."""
+    """Fetch origin and compare. With apply, track a remote branch and fast-forward
+    only. Refuse dirty, divergent or differently tracked branches."""
     branch_name(repo, branch)
     remote = "refs/remotes/origin/" + branch
     local = "refs/heads/" + branch
@@ -193,15 +209,15 @@ def safe_checkout(repo: str, branch: str, apply: bool = False):
             ).split(),
         )
         upstream = git(repo, "for-each-ref", "--format=%(upstream)", local)
-    report = dict(
-        unsaved=unsaved,
-        branch=branch,
-        exists=exists,
-        dirty=dirty,
-        ahead=ahead,
-        behind=behind,
-        upstream=upstream,
-    )
+    report = {
+        "unsaved": unsaved,
+        "branch": branch,
+        "exists": exists,
+        "dirty": dirty,
+        "ahead": ahead,
+        "behind": behind,
+        "upstream": upstream,
+    }
     if not apply:
         return report
     if dirty or unsaved or (ahead and behind) or upstream not in ("", remote):
@@ -215,7 +231,7 @@ def safe_checkout(repo: str, branch: str, apply: bool = False):
             git(repo, "merge", "--ff-only", remote)
         if not upstream:
             git(repo, "branch", "--set-upstream-to=origin/" + branch, branch)
-    return dict(status=git(repo, "status", "-sb"), recovery=recovery)
+    return {"status": git(repo, "status", "-sb"), "recovery": recovery}
 
 
 @mcp.tool()
@@ -224,7 +240,9 @@ def git_change(
     action: Literal["stage", "commit", "push", "pull", "ours", "theirs"],
     value: str,
 ):
-    """Only on explicit request. Stage one path, commit staged changes with message, push/pull named current branch, or resolve one merge file by side and stage it."""
+    """Only on explicit request. Stage one path, commit staged changes with
+    message, push/pull named current branch, or resolve one merge file by side
+    and stage it."""
     if not value.strip():
         raise ValueError("Missing value")
     if action == "commit":
@@ -234,7 +252,7 @@ def git_change(
             if git(root, "rev-parse", "--verify", "--quiet", "HEAD", codes=(0, 1))
             else None
         )
-        return dict(result=git(repo, "commit", "-m", value), recovery=recovery)
+        return {"result": git(repo, "commit", "-m", value), "recovery": recovery}
     if action in ("push", "pull"):
         if branch_name(repo, value) != git(repo, "branch", "--show-current"):
             raise ValueError("Expected current branch")
@@ -258,7 +276,7 @@ def git_change(
         recovery = workspace.snapshot(git, root, root / path)
         git(root, "--literal-pathspecs", "checkout", "--" + action, "--", path)
     git(root, "--literal-pathspecs", "add", "--", path)
-    return dict(status=git(root, "status", "-sb"), recovery=recovery)
+    return {"status": git(root, "status", "-sb"), "recovery": recovery}
 
 
 workspace.install(mcp, git, bridge, branch_name)

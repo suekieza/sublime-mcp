@@ -1,20 +1,26 @@
+"""MCP checkout and optional live editor tests."""
+
 import asyncio
 import os
-from unittest.mock import patch
-from sublime_mcp import workspace
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
+
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
 from sublime_mcp import server
 from sublime_mcp.server import git, safe_checkout
 
 
 class Tests(unittest.TestCase):
+    """Exercise the MCP server with real Git repositories."""
+
     @patch("sublime_mcp.server.bridge", return_value=[])
     def test_checkout(self, bridge):
+        """Check branch safety, fast-forward and recovery behavior."""
         with tempfile.TemporaryDirectory() as d:
             source, local = Path(d) / "origin", Path(d) / "work"
             source.mkdir()
@@ -64,9 +70,12 @@ class Tests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("SUBLIME_MCP_LIVE"), "requires Sublime Text")
     def test_live(self):
+        """Connect to the live bridge using the public server entry point."""
+
         async def smoke(repo):
             params = StdioServerParameters(
-                command=sys.executable, args=[str(Path(server.__file__).resolve().parents[1] / "server.py")]
+                command=sys.executable,
+                args=[str(Path(server.__file__).resolve().parents[1] / "server.py")],
             )
             async with stdio_client(params) as (r, w):
                 async with ClientSession(r, w) as c:

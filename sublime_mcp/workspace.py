@@ -1,19 +1,21 @@
 """Workspace inspection, recovery and review helpers."""
 
-from pathlib import Path
-from datetime import datetime, timezone
 import difflib
 import hashlib
 import json
-import tomllib
 import os
 import re
 import shutil
+import tomllib
 import uuid
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal
 
 
 def blocked_tabs(root, tabs):
+    """List unsaved buffers that could interfere with a working tree operation."""
     return [
         v["path"] or "untitled"
         for w in tabs
@@ -24,6 +26,7 @@ def blocked_tabs(root, tabs):
 
 
 def markers(text):
+    """Locate conflict regions and reject malformed markers."""
     pattern = r"(?ms)^<{7,} [^\n]*\n(.*?)^={7,}\r?\n(.*?)^>{7,} [^\n]*(?:\n|\Z)"
     found = list(re.finditer(pattern, text))
     if not found or len(found) != len(re.findall(r"(?m)^<{7,} ", text)):
@@ -32,6 +35,7 @@ def markers(text):
 
 
 def resolve(text, choices):
+    """Replace each validated conflict with its corresponding selection."""
     found = markers(text)
     if len(choices) != len(found):
         raise ValueError("Supply one choice per conflict in order")
@@ -43,6 +47,7 @@ def resolve(text, choices):
 
 
 def snapshot(git, root, file=None):
+    """Save the current commit and optionally back up a file before editing."""
     name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
     ref = "refs/sublime-mcp/recovery/" + name
     git(root, "update-ref", ref, "HEAD")
@@ -55,11 +60,13 @@ def snapshot(git, root, file=None):
         )
         backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(file, backup)
-        return dict(ref=ref, backup=str(backup))
-    return dict(ref=ref)
+        return {"ref": ref, "backup": str(backup)}
+    return {"ref": ref}
 
 
 def install(mcp, git, bridge, branch_name):
+    """Register workspace tools with the supplied Git and editor adapters."""
+
     @mcp.tool()
     def symbols(query: str, view_id: int = 0):
         """Find symbols in a live buffer and query the Sublime project definition index."""
@@ -67,7 +74,8 @@ def install(mcp, git, bridge, branch_name):
 
     @mcp.tool()
     def references(repo: str, symbol: str):
-        """Find literal whole-word matches in tracked text, including comments. Not semantic references."""
+        """Find literal whole-word matches in tracked text, including comments. Not
+        semantic references."""
         if not symbol.isidentifier():
             raise ValueError("Expected an identifier")
         return git(
@@ -76,7 +84,8 @@ def install(mcp, git, bridge, branch_name):
 
     @mcp.tool()
     def preview_edit(view_id: int, revision: int, start: int, end: int, text: str):
-        """Open a read-only unified diff in Sublime. Apply separately using editor_replace with the same revision."""
+        """Open a read-only unified diff in Sublime. Apply separately using
+        editor_replace with the same revision."""
         data = bridge("read", view_id=view_id, start=0, limit=500000)
         if (
             not view_id
@@ -101,8 +110,8 @@ def install(mcp, git, bridge, branch_name):
 
     @mcp.tool()
     def project_info(repo: str):
-        """Summarize tracked languages, top-level structure and dependency manifests without running project code."""
-        from collections import Counter
+        """Summarize tracked languages, top-level structure and dependency manifests
+        without running project code."""
 
         paths = [Path(p) for p in git(repo, "ls-files", "-z").split("\0") if p]
         manifests = {
@@ -156,13 +165,13 @@ def install(mcp, git, bridge, branch_name):
                     )[:200]
             except (ValueError, TypeError, AttributeError):
                 dependencies[name] = "Unable to parse"
-        return dict(
-            dependencies=dependencies,
-            files=len(paths),
-            extensions=Counter(p.suffix for p in paths).most_common(25),
-            top_level=sorted({p.parts[0] for p in paths})[:100],
-            manifests=[str(p) for p in paths if p.name in manifests][:100],
-        )
+        return {
+            "dependencies": dependencies,
+            "files": len(paths),
+            "extensions": Counter(p.suffix for p in paths).most_common(25),
+            "top_level": sorted({p.parts[0] for p in paths})[:100],
+            "manifests": [str(p) for p in paths if p.name in manifests][:100],
+        }
 
     @mcp.tool()
     def worktrees(
@@ -188,7 +197,8 @@ def install(mcp, git, bridge, branch_name):
         choices: list[Literal["ours", "theirs", "both"]] | None = None,
         expected_sha256: str = "",
     ):
-        """Inspect UTF-8 merge hunks. Pass choices and review hash to back up and rewrite the file. Stage separately."""
+        """Inspect UTF-8 merge hunks. Pass choices and review hash to back up and
+        rewrite the file. Stage separately."""
         root = Path(git(repo, "rev-parse", "--show-toplevel")).resolve()
         file = root / path
         if file.is_symlink() or file.resolve() != file or not file.is_file():
@@ -201,7 +211,7 @@ def install(mcp, git, bridge, branch_name):
         text = raw.decode("utf8")
         digest = hashlib.sha256(raw).hexdigest()
         if choices is None:
-            return dict(sha256=digest, hunks=[m[0] for m in markers(text)])
+            return {"sha256": digest, "hunks": [m[0] for m in markers(text)]}
         if digest != expected_sha256 or blocked_tabs(root, bridge("list")):
             raise ValueError("Changed file or unsaved buffers")
         new = resolve(text, choices)
