@@ -22,10 +22,14 @@ class Repo:
             raise ValueError((p.stderr or p.stdout or "Git command failed").strip())
         return p.stdout.rstrip("\n")
 
-    def health(self):
-        data = self.git("status", "--porcelain=v2", "--branch", "--ahead-behind").splitlines()
+    def health(self, details=False):
+        data = self.git("--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind").splitlines()
         fields = dict(x[9:].split(" ", 1) for x in data if x.startswith("# branch."))
         name = fields.get("head", "HEAD")
+        if details:
+            staged = sum(x.startswith(("1 ", "2 ")) and x[2] != "." for x in data)
+            unstaged = sum(x.startswith("? ") or (x.startswith(("1 ", "2 ")) and x[3] != ".") for x in data)
+            name += f"  /  {staged} staged · {unstaged} unstaged"
         if any(x.startswith("u ") for x in data):
             return "red", name + "  /  Conflicts"
         if "ab" not in fields:

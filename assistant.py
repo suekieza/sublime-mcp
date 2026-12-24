@@ -94,7 +94,7 @@ def branch_report(repo, action):
         return git(repo, "branch", "-avv", "--no-color", "--sort=-committerdate")[:30000] or "No branches yet."
     if action == "Fetch origin":
         git(repo, "fetch", "origin")
-    status = git(repo, "status", "--porcelain=v2", "--branch", "--ahead-behind").splitlines()
+    status = git(repo, "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind").splitlines()
     fields = dict(line[9:].split(" ", 1) for line in status if line.startswith("# branch."))
     branch = fields.get("head", "(unknown)")
     upstream = fields.get("upstream")
@@ -106,6 +106,18 @@ def branch_report(repo, action):
     lines = [branch + ("  →  " + upstream if upstream else ""),
              "Working tree clean" if not changes else f"{len(changes)} changed or untracked entries",
              f"{len(conflicts)} unresolved conflicts"]
+    if action == "Branch check":
+        lines.insert(1, "HEAD  " + fields.get("oid", "")[:10])
+        for item in changes[:100]:
+            if item.startswith("? "):
+                lines.append("Untracked  " + item[2:])
+            elif item.startswith(("1 ", "2 ")):
+                xy = item.split()[1]
+                path = item.split(" ", 8 if item.startswith("1 ") else 9)[-1]
+                prefix = "Staged + unstaged" if "." not in xy else "Unstaged" if xy[0] == "." else "Staged"
+                lines.append(prefix + "  " + path)
+        if len(changes) > 100:
+            lines.append("Use Status for the full list.")
     if action != "Fetch origin":
         lines.append("Using local refs. Fetch origin to refresh origin branches.")
     else:
@@ -211,7 +223,14 @@ def companion():
     log.tag_configure("added", foreground="#8ce3b0")
     log.tag_configure("removed", foreground="#ffaca6")
     log.tag_configure("section", foreground="#9ebfff")
+    live = None
+    refresh_queue = queue.Queue()
+    refreshing = False
+
     def clear():
+        nonlocal live
+        live = None
+        state.configure(text="Activity", fg=ink)
         log.configure(state="normal")
         log.delete("1.0", "end")
         log.configure(state="disabled")
@@ -221,8 +240,11 @@ def companion():
     history = []
     busy = False
 
-    def show(value, style=""):
+    def show(value, style="", replace=False):
         log.configure(state="normal")
+        if replace:
+            top = log.index("@0,0")
+            log.delete("live_start", "end-1c")
         start = log.index("end-1c")
         for line in str(value).splitlines() or ["No changes"]:
             tag = style
@@ -231,14 +253,18 @@ def companion():
             log.insert("end", line + "\n", tag)
         log.insert("end", "\n")
         log.configure(state="disabled")
+        if replace:
+            log.yview(top)
+            return
         log.see("end")
         if style != "heading":
             log.see(start)
 
-    def run(label, work, chat=False):
-        nonlocal busy
+    def run(label, work, chat=False, watch=False):
+        nonlocal busy, live
         if busy:
             return
+        live = None
         busy = True
         state.configure(text="Working...", fg=mint)
         show(label if chat else label[0].upper() + label[1:], "heading")
@@ -250,21 +276,58 @@ def companion():
             except Exception as exc:
                 result, style = str(exc), "error"
             try:
-                health = project.health()
+                health = project.health(details=True)
             except Exception:
                 health = ("amber", "Branch status unavailable")
-            answers.put((result, chat and style != "error", style, health))
+            answers.put((result, chat and style != "error", style, health, work if watch else None))
         threading.Thread(target=worker, daemon=True).start()
 
+    def set_badge(health):
+        level, summary = health
+        badge.configure(text="\u25cf  " + summary, fg=dict(
+            red="#ff938e", amber="#ffcd79", green=mint)[level])
+
+    def refresh(event=None):
+        nonlocal refreshing
+        if busy or refreshing:
+            return
+        refreshing = True
+        target = live
+
+        def read():
+            try:
+                health = project.health(details=True)
+                value = str(target[0]()) if target else None
+            except Exception:
+                health, value = ("amber", "Refresh failed. Retrying..."), None
+            refresh_queue.put((target, health, value))
+        threading.Thread(target=read, daemon=True).start()
+
+    def tick():
+        if win.state() != "iconic":
+            refresh()
+        win.after(2500, tick)
+
     def poll():
-        nonlocal busy
+        nonlocal busy, live, refreshing
+        if not refresh_queue.empty():
+            target, health, value = refresh_queue.get()
+            refreshing = False
+            if not busy and target is live:
+                set_badge(health)
+                if target and value is not None and value != target[1]:
+                    show(value, target[2], replace=True)
+                    live = (target[0], value, target[2])
         while not updates.empty():
             state.configure(text=updates.get())
         if not answers.empty():
-            value, chat, style, (level, summary) = answers.get()
-            badge.configure(text="\u25cf  " + summary, fg=dict(
-                red="#ff938e", amber="#ffcd79", green=mint)[level])
-            state.configure(text="Activity", fg=ink)
+            value, chat, style, health, work = answers.get()
+            set_badge(health)
+            state.configure(text="Live" if work and style != "error" else "Activity", fg=ink)
+            if work and style != "error":
+                log.mark_set("live_start", "end-1c")
+                log.mark_gravity("live_start", "left")
+                live = (work, value, style)
             show(value, style)
             if chat:
                 history.append(value)
@@ -296,9 +359,9 @@ def companion():
         if name in ("Status", "Diff", "Staged", "Log"):
             args = {"Status": ("status", "-sb"), "Log": ("log", "--oneline", "--decorate", "-40"),
                     "Diff": ("diff", "--no-ext-diff"), "Staged": ("diff", "--cached", "--no-ext-diff")}
-            run(name.lower(), lambda: project.preview(project.git(*args[name])))
+            run(name.lower(), lambda: project.preview(project.git("--no-optional-locks", *args[name])), watch=True)
         else:
-            run(name, lambda: branch_report(repo, name))
+            run(name, lambda: branch_report(repo, name), watch=name != "Fetch origin")
     for i, name in enumerate(actions):
         control(tools, name, lambda n=name: dispatch(n)).grid(
             row=i // 5, column=i % 5, sticky="ew", padx=3, pady=3)
@@ -469,13 +532,17 @@ def companion():
             row=2, column=i, sticky="ew", padx=3, pady=3)
     control(toolbar, "Commit draft", lambda: open_tool("Commit draft")).pack(side="right", padx=6)
     control(header, "Safe pull", confirm).pack(side="right", padx=8)
+    control(header, "Refresh", refresh).pack(side="right")
     control(composer, "Ask Codex", send, True).pack(side="right", padx=6, pady=6)
     win.update_idletasks()
     win.minsize(tools.winfo_reqwidth() + 34, 490)
     entry.bind("<Return>", send)
     entry.focus_set()
     poll()
-    run("Branch check", lambda: branch_report(repo, "Branch check"))
+    dispatch("Branch check")
+    win.bind("<F5>", refresh)
+    win.bind("<FocusIn>", lambda event: refresh() if event.widget == win else None)
+    win.after(2500, tick)
     win.after(200, lambda: trace("Window state: " + win.state()))
     win.mainloop()
     trace("Closed")

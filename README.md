@@ -144,3 +144,9 @@ Fetch origin refreshes origin refs. Other remotes use cached refs.
 - Commit draft previews staged changes. Generate draft sends the preview
   to Codex. Large diffs are previewed in pages and summarized in multiple
   requests before drafting a single message. It does not create a commit.
+
+The Merge companion refreshes the branch badge and latest live Git report
+every 2.5 seconds while visible and idle. Use F5 or Refresh for an immediate
+check. Earlier activity, chat and open previews remain snapshots. The
+window stays attached to its original repository. Refresh never fetches,
+runs AI, or repeats a write operation.
