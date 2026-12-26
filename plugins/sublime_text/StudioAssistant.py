@@ -28,12 +28,12 @@ def split_layout(layout):
     """Keep the original group indices and append two groups on the right."""
     cols = [x * 0.60 for x in layout["cols"]] + [1.0]
     old = layout["rows"]
-    rows = sorted(set(old + [0.62]))
+    rows = sorted(set(old + [0.55]))
     cells = [
         [a, rows.index(old[b]), c, rows.index(old[d])] for a, b, c, d in layout["cells"]
     ]
     left = len(cols) - 2
-    mid = rows.index(0.62)
+    mid = rows.index(0.55)
     cells.extend([[left, 0, left + 1, mid], [left, mid, left + 1, len(rows) - 1]])
     return {"cols": cols, "rows": rows, "cells": cells}
 

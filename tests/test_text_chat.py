@@ -43,7 +43,7 @@ class ChatTests(unittest.TestCase):
         )
         self.assertEqual(original["rows"], [0, 0.5, 1])
         self.assertAlmostEqual(split["cols"][-2], 0.6)
-        self.assertAlmostEqual(split["rows"][-2], 0.62)
+        self.assertAlmostEqual(split["rows"][-2], 0.55)
 
     def test_submit_and_followup(self):
         """Include the previous reply without clearing a follow-up draft."""
