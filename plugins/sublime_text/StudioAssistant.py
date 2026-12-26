@@ -89,6 +89,12 @@ def contents(view):
     return view.substr(sublime.Region(0, view.size()))
 
 
+def composer_text(view):
+    """Remove only the leading line reserved for the composer controls."""
+    text = contents(view)
+    return text[1:] if text.startswith("\n") else text
+
+
 def replace(view, text):
     """Update a chat view while preserving its read-only state."""
     locked = view.is_read_only()
@@ -106,6 +112,11 @@ class StudioChatWriteCommand(sublime_plugin.TextCommand):
         """Replace the transcript or prompt inside a Sublime edit transaction."""
         if self.view.settings().get("studio_chat"):
             self.view.replace(edit, sublime.Region(0, self.view.size()), text)
+            # Explicitly collapse the selection after replacing a scratch
+            # buffer. Otherwise native Sublime may select the inserted text.
+            end = self.view.size() if self.view.settings().get("studio_composer") else 0
+            self.view.sel().clear()
+            self.view.sel().add(sublime.Region(end))
 
 
 def history_for(messages, budget=12000):
@@ -152,19 +163,20 @@ def restored_layout(original, split, current):
 # user/provider/model string escaped; only these fixed actions become links.
 CHAT_STYLE = """
 <style>
-body { padding: 0.25rem 0 0.45rem; color: var(--foreground); }
-.studio-card { background-color: color(var(--background) blend(var(--foreground) 6%));
+body { padding: 0.25rem 0 0.45rem; color: var(--foreground);
+    font-family: sans-serif; font-size: 0.9rem; }
+.studio-card { background-color: color(var(--foreground) blend(var(--background) 6%));
     border-radius: 0.35rem; border: 1px solid
-    color(var(--background) blend(var(--foreground) 17%)); padding: 0.55rem 0.65rem; }
+    color(var(--foreground) blend(var(--background) 17%)); padding: 0.55rem 0.65rem; }
 .studio-row { padding: 0.25rem 0; }
-.studio-title { font-size: 1.15rem; font-weight: bold; }
+.studio-title { font-size: 1.05rem; font-weight: bold; }
 .studio-muted { font-size: 0.88rem;
-    color: color(var(--foreground) blend(var(--background) 25%)); }
+    color: color(var(--background) blend(var(--foreground) 25%)); }
 .studio-btn { display: inline-block; text-decoration: none;
     color: var(--foreground); padding: 0.25rem 0.55rem;
     margin: 0.12rem 0.2rem 0.12rem 0; border-radius: 0.3rem;
-    background-color: color(var(--background) blend(var(--foreground) 10%));
-    border: 1px solid color(var(--background) blend(var(--foreground) 22%)); }
+    background-color: color(var(--foreground) blend(var(--background) 10%));
+    border: 1px solid color(var(--foreground) blend(var(--background) 22%)); }
 .studio-primary { background-color: #ff9e29; color: #202124; font-weight: bold; }
 .studio-selected { border-color: #ff9e29; font-weight: bold; }
 .studio-approve { background-color: #285c3a; color: #ffffff; font-weight: bold; }
@@ -698,9 +710,9 @@ class Chat:
             del sessions[old]
         if current is not self.session:
             if self.session is not None:
-                self.session["draft"] = contents(self.prompt)
+                self.session["draft"] = composer_text(self.prompt)
             self.session = current
-            replace(self.prompt, current["draft"])
+            replace(self.prompt, "\n" + current["draft"])
             self.prompt.sel().clear()
             self.prompt.sel().add(sublime.Region(self.prompt.size()))
         self.render()
@@ -732,7 +744,9 @@ class Chat:
         )
         if self.log.settings().get("syntax") != syntax:
             self.log.set_syntax_file(syntax)
-        replace(self.log, body + "\n")
+        # A block phantom is inserted after its anchor line. Reserve the first
+        # line so the UI header does not interrupt the transcript's first line.
+        replace(self.log, "\n" + body + "\n")
         self.header.update(
             [
                 sublime.Phantom(
@@ -747,7 +761,7 @@ class Chat:
             self.log.show(0)
         elif messages and not self.session["busy"]:
             self.log.show(
-                max(0, len(body) - len(messages[-1][1]) - len(messages[-1][0]) - 5)
+                max(0, len(body) - len(messages[-1][1]) - len(messages[-1][0]) - 4)
             )
         else:
             self.log.show(self.log.size() if messages else 0)
@@ -950,7 +964,7 @@ class Chat:
         if session["busy"] or session.get("choosing") or not question:
             return
         if question == "/clear":
-            replace(self.prompt, "")
+            replace(self.prompt, "\n")
             self.click("New")
             return
         if not self._refresh_source():
@@ -967,7 +981,7 @@ class Chat:
         session["busy"] = True
         session["messages"].append(("You", question))
         if not shortcut:
-            replace(self.prompt, "")
+            replace(self.prompt, "\n")
         trim(session)
         self.render()
         window_id = self.window.id()
@@ -1018,7 +1032,7 @@ class Chat:
         if self.session:
             cancel(self.session)
         if self.session and self.prompt is not None and self.prompt.is_valid():
-            self.session["draft"] = contents(self.prompt)
+            self.session["draft"] = composer_text(self.prompt)
         for view in self.views:
             if view.is_valid() and view.window() == self.window:
                 self.window.focus_view(view)
@@ -1092,7 +1106,7 @@ class StudioChatEvents(sublime_plugin.EventListener):
         """Preserve an unsent draft while its view is still valid."""
         for pane in list(panes.values()):
             if pane.session and view == pane.prompt:
-                pane.session["draft"] = contents(view)
+                pane.session["draft"] = composer_text(view)
 
 
 def plugin_unloaded():

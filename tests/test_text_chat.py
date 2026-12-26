@@ -72,7 +72,7 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(request.call_args.args[1]["context"], pane.context)
             pane.click("Review")
             self.assertIn("answer", request.call_args.args[1]["history"])
-            replace.assert_called_once_with(pane.prompt, "")
+            replace.assert_called_once_with(pane.prompt, "\n")
             pane.click("Copy")
             m.sublime.set_clipboard.assert_called_once_with("answer")
             selected = {"name": "Ollama", "model": "example"}
@@ -210,6 +210,13 @@ class ChatDesignTests(unittest.TestCase):
         ):
             self.assertEqual(self.m.provider_route(profile), expected)
 
+    def test_composer_keeps_draft_without_anchor(self):
+        """The blank first line is reserved for the native block phantom."""
+        with patch.object(self.m, "contents", return_value="\nhello\nworld"):
+            self.assertEqual(self.m.composer_text(Mock()), "hello\nworld")
+        with patch.object(self.m, "contents", return_value="hello"):
+            self.assertEqual(self.m.composer_text(Mock()), "hello")
+
     def test_render_updates_native_panes(self):
         """The native transcript remains selectable and controls are phantoms."""
         window = Mock()
@@ -222,7 +229,7 @@ class ChatDesignTests(unittest.TestCase):
         pane.session = {"messages": [("Assistant", "Hello")], "busy": False}
         with patch.object(self.m, "replace") as write:
             pane.render()
-        write.assert_called_once_with(pane.log, "## Assistant\n\nHello\n")
+        write.assert_called_once_with(pane.log, "\n## Assistant\n\nHello\n")
         pane.header.update.assert_called_once()
         pane.controls.update.assert_called_once()
         markup = self.m.sublime.Phantom.call_args.args[1]

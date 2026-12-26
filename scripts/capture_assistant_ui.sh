@@ -61,11 +61,13 @@ wait_marker() {
   return 1
 }
 wait_marker chat.ready
-window="$(xdotool search --onlyvisible --class sublime_text | tail -n 1)"
+window="$(xdotool search --onlyvisible --name 'Ask Assistant.*Sublime Text' | tail -n 1)"
 xdotool windowactivate --sync "$window"
-xdotool windowmove "$window" 0 0
-xdotool windowsize "$window" 1680 1000
+wmctrl -i -r "$(printf '0x%x' "$window")" -b add,maximized_vert,maximized_horz
 sleep 2
+xdotool getwindowgeometry "$window" | tee "$capture_dir/window-geometry.log"
+xdotool mousemove 10 970
+
 import -window root "$capture_dir/chat.png"
 "$app" --command 'preview_harness {"state":"review"}'
 wait_marker review.ready

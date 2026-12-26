@@ -58,7 +58,8 @@ def start(attempt):
              "Keep the try/except so failures still return False.\n\n"
              "In Edit with approval mode, I can propose this change for review."),
         ]
-        studio().replace(pane.prompt, "Refactor this function to use pathlib.")
+        studio().replace(pane.prompt, "\nRefactor this function to use pathlib.")
+        window.run_command("toggle_minimap")
         pane.render()
         pane.log.show(0)
         pane.prompt.show(0)

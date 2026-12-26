@@ -15,11 +15,11 @@ jobs:
       - name: Install virtual desktop tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick openbox libgtk-3-0t64
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool imagemagick openbox wmctrl libgtk-3-0t64
       - name: Download Sublime Text 4
         run: |
           mkdir -p "$RUNNER_TEMP/sublime-ui"
-          curl --fail --location --retry 2 --output "$RUNNER_TEMP/sublime-ui/sublime.tar.xz" https://download.sublimetext.com/sublime_text_build_4200_x64.tar.xz
+          curl --fail --location --retry 2 --output "$RUNNER_TEMP/sublime-ui/sublime.tar.xz" https://download.sublimetext.com/sublime_text_build_4215_x64.tar.xz
           tar -xJf "$RUNNER_TEMP/sublime-ui/sublime.tar.xz" -C "$RUNNER_TEMP/sublime-ui"
       - name: Capture actual editor with test data
         run: xvfb-run -a -s "-screen 0 1680x1000x24 -nolisten tcp" bash scripts/capture_assistant_ui.sh
