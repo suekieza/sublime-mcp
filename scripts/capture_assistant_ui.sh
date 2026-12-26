@@ -13,7 +13,7 @@ plugin="$XDG_CONFIG_HOME/sublime-text/Packages/StudioAssistant"
 user="$XDG_CONFIG_HOME/sublime-text/Packages/User"
 mkdir -p "$plugin" "$user" "$scratch/demo"
 cp plugins/sublime_text/StudioAssistant.py "$plugin/StudioAssistant.py"
-cp scripts/ui_preview_harness.py "$user/PreviewHarness.py"
+cp scripts/ui_preview_harness.py "$plugin/PreviewHarness.py"
 cat > "$user/Preferences.sublime-settings" <<'JSON'
 {
     "theme": "Default Dark.sublime-theme",
@@ -54,7 +54,7 @@ trap 'kill "$app_pid" 2>/dev/null || true' EXIT
 wait_marker() {
   for _ in $(seq 1 45); do
     test -f "$capture_dir/$1" && return 0
-    test -f "$capture_dir/harness-error.log" && { cat "$capture_dir/harness-error.log"; return 1; }
+    test -f "$capture_dir/harness-error.log" && { cat "$capture_dir/harness-error.log"; cat "$capture_dir/editor.log"; return 1; }
     sleep 1
   done
   cat "$capture_dir/editor.log"

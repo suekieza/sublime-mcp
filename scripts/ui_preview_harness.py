@@ -45,8 +45,11 @@ def start(attempt):
         source.sel().clear()
         source.sel().add(sublime.Region(source.text_point(10, 0), source.size()))
         source.show(source.text_point(10, 0))
-        window.run_command("studio_assistant")
-        pane = studio().panes[window.id()]
+        # Execute in the same plugin host as StudioAssistant and catch the
+        # native command's error directly instead of losing it in the console.
+        module = studio()
+        module.StudioAssistantCommand(window).run()
+        pane = module.panes[window.id()]
         pane.session["provider"] = {"name": "Ollama", "model": "qwen3:4b"}
         pane.session["messages"] = [
             ("You", "Review this function. How could I simplify it?"),
