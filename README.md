@@ -9,10 +9,25 @@ branches, and resolve individual merge conflicts with a recoverable backup.
 **Early release.** Tested on Windows with Python 3.13, Git, Sublime Text 4
 and Sublime Merge. macOS and Linux setup is experimental.
 
+## Assistant workspace
+
+![Sublime MCP Assistant redesign concept with a conversation, provider and model,
+selection context, diff approvals and multiline composer](docs/images/assistant-ui-concept.png)
+
+*Design concept for the redesigned assistant, not an actual Sublime Text
+screenshot. The implementation uses native Sublime Text split views, minihtml
+controls and syntax-highlighted, selectable Markdown and Diff buffers.*
+
+The assistant now opens in a wider right-hand workspace with theme-aware cards,
+clear provider and model selection, attachment line ranges, grouped quick
+actions, an explicit editing mode and a dedicated proposal-review state.
+The provider label describes the configured endpoint, not a connectivity
+test or a guarantee that requests stay offline.
+
 ## Choosing an AI provider
 
 After setup press Ctrl+Alt+Space. In Sublime Text click the provider name
-on the chat toolbar. In Merge use the AI button in the header. Select
+in the Provider & model row. In Merge use the AI button in the header. Select
 a provider and model, then choose **Use provider**. Changing providers
 starts a fresh conversation and saves a default for new sessions. Other
 open sessions keep their previous destination.
@@ -201,7 +216,8 @@ For manual installations only, remove the registration with
 Keep the installed checkout and virtual environment in place.
 Use Ctrl+Alt+Space or search for Assistant in the command palette.
 In Text, the Assistant opens beside your code with a separate multiline
-composer. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
+composer. The right-hand workspace starts at 40% of the editor width and can
+be resized. The controls adapt to the active color scheme. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
 macOS) or click Send. Select code and press Ctrl+Alt+Space from the editor
 to attach a fresh selection. From the chat the same shortcut closes both
 panes and restores the prior layout. Drafts and messages stay in memory
@@ -234,7 +250,9 @@ One selection limits proposed changes to that text. With no selection the
 entire current buffer is supplied, including unsaved changes. Multiple
 selections require narrowing to a single region before editing.
 
-1. Inspect each diff and choose **Approve** or **Skip**. Neither changes the buffer.
+1. Inspect the proposed-edit summary and each syntax-highlighted diff.
+   The review controls show the current change number and approved/skipped
+   totals. Choose **Approve** or **Skip**. Neither changes the buffer.
 2. Check the combined diff and choose **Apply approved**. Confirm the target file.
 3. Use Undo in the source tab to reverse the batch. Save normally when ready.
 
@@ -278,6 +296,24 @@ every 2.5 seconds while visible and idle. Use F5 or Refresh for an immediate
 check. Earlier activity, chat and open previews remain snapshots. The
 window stays attached to its original repository. Refresh never fetches,
 runs AI, or repeats a write operation.
+
+### Sublime Text UI smoke test
+
+After updating the Text plugin and restarting Sublime Text:
+
+1. Open a disposable file, select a few lines, then open Assistant. Check
+   the layout, line-range context, provider/model label and theme contrast.
+2. Select your configured provider. In Read-only mode, try Explain, Review,
+   a multiline prompt and Copy reply; cancel a request with Stop.
+3. Switch to Edit with approval, request a small refactor and check the
+   proposed diff. Approve one change and skip another, confirm the combined
+   preview before applying, then undo the edit in the source tab.
+4. Verify Discard all and a stale source revision leave the buffer unchanged.
+   Close Assistant and check that the original editor groups are restored.
+5. Try a narrow window and both a dark and a light color scheme.
+
+The automated UI tests exercise state, markup and action dispatch with mocked
+Sublime APIs; they do not replace this live rendering check.
 
 ## Python quality checks
 

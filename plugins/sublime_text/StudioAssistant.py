@@ -8,6 +8,7 @@ import signal
 import subprocess
 import threading
 import time
+from urllib.parse import urlsplit
 
 import sublime  # pylint: disable=import-error  # supplied by Sublime Text
 import sublime_plugin  # pylint: disable=import-error  # supplied by Sublime Text
@@ -25,14 +26,14 @@ actions = {
 
 def split_layout(layout):
     """Keep the original group indices and append two groups on the right."""
-    cols = [x * 0.65 for x in layout["cols"]] + [1.0]
+    cols = [x * 0.60 for x in layout["cols"]] + [1.0]
     old = layout["rows"]
-    rows = sorted(set(old + [0.72]))
+    rows = sorted(set(old + [0.62]))
     cells = [
         [a, rows.index(old[b]), c, rows.index(old[d])] for a, b, c, d in layout["cells"]
     ]
     left = len(cols) - 2
-    mid = rows.index(0.72)
+    mid = rows.index(0.62)
     cells.extend([[left, 0, left + 1, mid], [left, mid, left + 1, len(rows) - 1]])
     return {"cols": cols, "rows": rows, "cells": cells}
 
@@ -66,11 +67,20 @@ def source_context(window, source):
             )
             context += source.substr(sublime.Region(start, end))
             remaining -= end - start
-        title += " · {} selection(s)".format(len(regions))
+        if len(regions) == 1:
+            first = source.rowcol(regions[0].begin())[0] + 1
+            last = source.rowcol(regions[0].end() - 1)[0] + 1
+            title += (
+                " · Line {}".format(first)
+                if first == last
+                else (" · Lines {}–{}".format(first, last))
+            )
+        else:
+            title += " · {} selections".format(len(regions))
         if sum(r.end() - r.begin() for r in regions) > 15000:
             title += " (first 15,000 characters)"
     elif source:
-        title += " · shortcuts use full buffer"
+        title += " · No selection"
     return repo, title, context
 
 
@@ -136,6 +146,188 @@ def restored_layout(original, split, current):
         "cols": [x / width for x in current["cols"][:-1]],
         "rows": [current["rows"][split["rows"].index(y)] for y in original["rows"]],
     }
+
+
+# Minihtml is Sublime's native, deliberately limited HTML renderer. Keep every
+# user/provider/model string escaped; only these fixed actions become links.
+CHAT_STYLE = """
+<style>
+body { padding: 0.25rem 0 0.45rem; color: var(--foreground); }
+.studio-card { background-color: color(var(--background) blend(var(--foreground) 6%));
+    border-radius: 0.35rem; border: 1px solid
+    color(var(--background) blend(var(--foreground) 17%)); padding: 0.55rem 0.65rem; }
+.studio-row { padding: 0.25rem 0; }
+.studio-title { font-size: 1.15rem; font-weight: bold; }
+.studio-muted { font-size: 0.88rem;
+    color: color(var(--foreground) blend(var(--background) 25%)); }
+.studio-btn { display: inline-block; text-decoration: none;
+    color: var(--foreground); padding: 0.25rem 0.55rem;
+    margin: 0.12rem 0.2rem 0.12rem 0; border-radius: 0.3rem;
+    background-color: color(var(--background) blend(var(--foreground) 10%));
+    border: 1px solid color(var(--background) blend(var(--foreground) 22%)); }
+.studio-primary { background-color: #ff9e29; color: #202124; font-weight: bold; }
+.studio-selected { border-color: #ff9e29; font-weight: bold; }
+.studio-approve { background-color: #285c3a; color: #ffffff; font-weight: bold; }
+.studio-route { color: var(--foreground); font-weight: bold; }
+.studio-accent { color: color(#ff9e29 min-contrast(var(--background) 4.5)); }
+</style>
+"""
+
+
+def ui_button(action, label, style=""):
+    """Build a fixed internal action with an escaped, single-line label."""
+    return '<a class="studio-btn {}" href="{}">{}</a> '.format(
+        style, action, html.escape(label)
+    )
+
+
+def ui_row(content):
+    """Group related controls into a row that can wrap on narrow panes."""
+    return '<div class="studio-row">{}</div>'.format(content)
+
+
+def ui_card(content):
+    """Wrap the controls in a theme-aware native phantom."""
+    return '<body>{}<div class="studio-card">{}</div></body>'.format(
+        CHAT_STYLE, content
+    )
+
+
+def provider_route(profile):
+    """Describe the configured destination, not a tested connection or privacy guarantee."""
+    name = profile.get("name")
+    if name == "Ollama":
+        return "Local endpoint · model may use cloud"
+    if name == "Compatible":
+        try:
+            host = urlsplit(profile.get("url", "")).hostname
+        except (TypeError, ValueError):
+            host = None
+        if host in ("localhost", "127.0.0.1", "::1"):
+            return "Local endpoint · forwarding depends on server"
+        return "Remote endpoint" if host else "Configure endpoint"
+    if name == "OpenAI":
+        return "Remote API"
+    if name == "Codex":
+        return "Codex CLI · may use network"
+    return "Provider not configured"
+
+
+def chat_header(proposal):
+    """Present the conversation or review state above the selectable native buffer."""
+    if not proposal:
+        return ui_card(
+            '<div class="studio-title"><span class="studio-accent">◆</span> '
+            "Sublime MCP Assistant</div>"
+            '<div class="studio-muted">Chat</div>'
+        )
+    summary = " ".join(proposal.summary.split())
+    label = (
+        "Proposed edit · Change {} of {}".format(
+            proposal.index + 1, len(proposal.changes)
+        )
+        if proposal.pending()
+        else "Final diff · {} approved".format(len(proposal.accepted))
+    )
+    # Keep a large model summary from consuming the entire review viewport.
+    if len(summary) > 280:
+        summary = summary[:280] + "…"
+    return ui_card(
+        '<div class="studio-title">{}</div>'.format(html.escape(label))
+        + ui_row(html.escape(os.path.basename(proposal.name)))
+        + ui_row(html.escape(summary))
+        + '<div class="studio-muted">Review the diff below. '
+        "Nothing is applied until you confirm the final batch.</div>"
+    )
+
+
+def composer_controls(profile, title, state, edit_mode, proposal):
+    """Render only the actions that are available in the current state."""
+    busy, choosing = state["busy"], state.get("choosing", False)
+    name = profile.get("name", "Select provider")
+    provider = "{} {}".format(name, profile.get("model", "")).strip()
+    destination = ui_row(
+        '<span class="studio-muted">Provider &amp; model</span> '
+        + (
+            html.escape(provider)
+            if busy or choosing or proposal
+            else ui_button("Provider", provider + " ▾")
+        )
+    ) + '<div class="studio-route">{}</div>'.format(
+        html.escape(provider_route(profile))
+    )
+    attachment = ui_row(
+        '<span class="studio-muted">Context</span> <b>{}</b>'.format(html.escape(title))
+    )
+    if proposal:
+        count = "{} approved · {} skipped".format(
+            len(proposal.accepted), proposal.index - len(proposal.accepted)
+        )
+        if proposal.pending():
+            decision = ui_button("Approve", "✓ Approve", "studio-approve") + ui_button(
+                "Skip", "Skip"
+            )
+            hint = "Approve or skip this change; your source is untouched."
+        else:
+            decision = ui_button("Apply", "Apply approved", "studio-primary")
+            hint = "Review the combined diff before applying."
+        return ui_card(
+            destination
+            + attachment
+            + ui_row("<b>{}</b>".format(count))
+            + ui_row(
+                decision
+                + ui_button("Discard", "Discard all")
+                + ui_button("Close", "Close")
+            )
+            + '<div class="studio-muted">{}</div>'.format(hint)
+        )
+
+    commands = ui_row(ui_button("Close", "Close"))
+    if not (busy or choosing):
+        commands = ui_row(
+            ui_button("New", "+ New chat")
+            + ui_button("Copy", "Copy reply")
+            + ui_button("Close", "Close")
+        )
+    if busy or choosing:
+        status = "Waiting for the provider…" if busy else "Provider settings open…"
+        return ui_card(
+            destination
+            + attachment
+            + commands
+            + ui_row(
+                "<b>{}</b> ".format(status)
+                + (ui_button("Stop", "Stop") if busy else "")
+            )
+            + '<div class="studio-muted">Your draft remains editable.</div>'
+        )
+
+    shortcuts = ui_row("".join(ui_button(name, name) for name in actions))
+    selected = '<span class="studio-btn studio-selected">{}</span> '
+    read = ui_button("Mode", "Read-only") if edit_mode else selected.format("Read-only")
+    edit = (
+        selected.format("Edit with approval")
+        if edit_mode
+        else ui_button("Mode", "Edit with approval")
+    )
+    send = ui_button(
+        "Send", "Propose edits" if edit_mode else "Send ↗", "studio-primary"
+    )
+    hint = (
+        "Edit mode: selected text or entire buffer."
+        if edit_mode
+        else ("Shortcuts use the selection or entire buffer.")
+    )
+    return ui_card(
+        destination
+        + commands
+        + attachment
+        + shortcuts
+        + ui_row('<span class="studio-muted">Mode</span> ' + read + edit)
+        + ui_row(send + '<span class="studio-muted">Ctrl+Enter to send</span>')
+        + '<div class="studio-muted">{}</div>'.format(hint)
+    )
 
 
 class Job:
@@ -355,6 +547,7 @@ class Proposal:
         self.accepted = []
         self.changes = []
         self.applied = False
+        self.summary = ""
 
     def valid(self, window):
         """Verify that the reviewed source still matches the live editor buffer."""
@@ -370,11 +563,11 @@ class Proposal:
 
     def load(self, answer):
         """Resolve replacement offsets relative to the attached region."""
-        summary, matches = parse_edits(self.scope, answer)
+        self.summary, matches = parse_edits(self.scope, answer)
         self.changes = [
             (a + self.offset, b + self.offset, text) for a, b, text in matches
         ]
-        return summary
+        return self.summary
 
     def pending(self):
         """Return whether another decision is needed before the final preview."""
@@ -427,7 +620,7 @@ class Chat:
         self.layout = split_layout(self.original)
         self.session = None
         self.views = []
-        self.log = self.prompt = self.controls = None
+        self.log = self.prompt = self.controls = self.header = None
         self.repo = self.title = self.context = None
         self.had_selection = False
         self.closed = False
@@ -449,6 +642,7 @@ class Chat:
             "word_wrap": True,
             "wrap_width": 0,
             "gutter": False,
+            "rulers": [],
             "line_numbers": False,
             "margin": 14,
             "draw_indent_guides": False,
@@ -467,6 +661,7 @@ class Chat:
         self.log = self.create("Assistant")
         self.log.set_read_only(True)
         self.log.set_syntax_file("Packages/Markdown/Markdown.sublime-syntax")
+        self.header = sublime.PhantomSet(self.log, "studio_header")
         self.prompt = self.create("Ask Assistant")
         self.prompt.settings().set("studio_composer", True)
         self.controls = sublime.PhantomSet(self.prompt, "studio_controls")
@@ -474,7 +669,9 @@ class Chat:
 
     def attach(self, source):
         """Select the session for the source and restore its unsent draft."""
-        if self.proposal or (self.session and self.session["busy"]):
+        if self.proposal or (
+            self.session and (self.session["busy"] or self.session.get("choosing"))
+        ):
             sublime.status_message(
                 "Finish or discard the current request before changing the attachment."
             )
@@ -519,10 +716,10 @@ class Chat:
         )
         if not body:
             body = (
-                "# Assistant\n\nAsk a question below or choose a shortcut.\n\n"
-                "Select code in the editor and press **Ctrl+Alt+Space** to attach it.\n\n"
-                "Enter adds a line. **Ctrl+Enter** sends your message.\n\n"
-                "Choose Edit with approval to review proposed changes before applying them."
+                "Ask a question or choose Explain, Review or Refactor.\n\n"
+                "Select code and press Ctrl+Alt+Space to attach it.\n\n"
+                "Without a selection, shortcuts use the full buffer. "
+                "Read-only chat cannot apply edits."
             )
         if self.session["busy"]:
             body += "\n\n*Thinking…*"
@@ -536,6 +733,16 @@ class Chat:
         if self.log.settings().get("syntax") != syntax:
             self.log.set_syntax_file(syntax)
         replace(self.log, body + "\n")
+        self.header.update(
+            [
+                sublime.Phantom(
+                    sublime.Region(0),
+                    chat_header(self.proposal),
+                    sublime.LAYOUT_BLOCK,
+                    self.click,
+                )
+            ]
+        )
         if self.proposal:
             self.log.show(0)
         elif messages and not self.session["busy"]:
@@ -545,62 +752,12 @@ class Chat:
         else:
             self.log.show(self.log.size() if messages else 0)
         profile = self.session.get("provider", {"name": "Codex"})
-        provider_label = "{} {}".format(
-            profile["name"], profile.get("model", "")
-        ).strip()
-        links = ["Provider", "Explain", "Review", "Refactor", "Copy", "New", "Close"]
-        toolbar = "".join(
-            '<a href="{0}">{1}</a> '.format(
-                name,
-                {
-                    "Provider": html.escape(provider_label),
-                    "Copy": "Copy reply",
-                    "New": "New chat",
-                }.get(name, name),
-            )
-            for name in links
-        )
-        send = (
-            '<a href="Stop">Stop</a>'
-            if self.session["busy"]
-            else '<a class="send" href="Send">Send ↗</a>'
-        )
-        mode = (
-            "<b>Edit with approval</b> &nbsp; <a href='Mode'>Read-only</a>"
-            if self.edit_mode
-            else "<b>Read-only</b> &nbsp; <a href='Mode'>Edit with approval</a>"
-        )
-        if self.proposal:
-            item = self.proposal
-            if item.pending():
-                mode = "Change {} of {} | {} approved".format(
-                    item.index + 1, len(item.changes), len(item.accepted)
-                )
-                send = (
-                    '<a class="send" href="Approve">Approve</a> <a href="Skip">Skip</a>'
-                )
-            else:
-                mode = "Final diff | {} approved".format(len(item.accepted))
-                send = '<a class="send" href="Apply">Apply approved</a>'
-            toolbar = '<a href="Discard">Discard all</a>'
-        elif self.edit_mode and not self.session["busy"]:
-            send = '<a class="send" href="Send">Propose edits</a>'
-        markup = (
-            """<body id="studio"><style>
-            #studio { padding: 0.4rem 0 0.7rem; }
-            a { color: var(--bluish); text-decoration: none; padding-right: 0.55rem; }
-            .send { background-color: var(--greenish); color: var(--background);
-                    border-radius: 0.3rem; padding: 0.15rem 0.5rem; }
-            div { padding: 0.25rem 0; }
-            </style><div>"""
-            + mode
-            + "</div><div>"
-            + send
-            + " &nbsp; "
-            + html.escape(self.title)
-            + "</div><div>"
-            + toolbar
-            + "</div></body>"
+        markup = composer_controls(
+            profile,
+            self.title,
+            self.session,
+            self.edit_mode,
+            self.proposal,
         )
         self.controls.update(
             [
@@ -675,6 +832,7 @@ class Chat:
         if session["busy"] or session.get("choosing"):
             return
         session["choosing"] = True
+        self.render()
         root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
         current = session.get("provider", {"name": "Codex"})
 
@@ -685,8 +843,8 @@ class Chat:
             elif selected and selected != current:
                 session["provider"] = selected
                 session["messages"] = []
-                if not self.closed and self.session is session:
-                    self.render()
+            if not self.closed and self.session is session:
+                self.render()
 
         def worker():
             try:
@@ -713,12 +871,15 @@ class Chat:
         if self.proposal and action != "Close":
             self.decide(action)
             return
+        if self.session.get("choosing") and action != "Close":
+            return
+        if self.session["busy"] and action not in ("Stop", "Close"):
+            return
         if action == "Provider":
             self.choose_provider()
         elif action == "Mode":
-            if not self.session["busy"]:
-                self.edit_mode = not self.edit_mode
-                self.render()
+            self.edit_mode = not self.edit_mode
+            self.render()
         elif action == "Stop":
             cancel(self.session)
             self.render()
@@ -732,11 +893,6 @@ class Chat:
                     return
             sublime.status_message("No reply to copy yet")
         elif action == "New":
-            if self.session["busy"]:
-                sublime.status_message(
-                    "Wait for the current reply before starting a new chat"
-                )
-                return
             self.session["messages"] = []
             self.render()
         elif action in actions:
@@ -861,7 +1017,7 @@ class Chat:
         panes.pop(self.window.id(), None)
         if self.session:
             cancel(self.session)
-        if self.session and self.prompt.is_valid():
+        if self.session and self.prompt is not None and self.prompt.is_valid():
             self.session["draft"] = contents(self.prompt)
         for view in self.views:
             if view.is_valid() and view.window() == self.window:
