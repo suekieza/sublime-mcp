@@ -74,9 +74,12 @@ def files():
                     ]
                 },
             }
-        write(
-            "Default.sublime-commands", [dict(action, caption="Assistant: Open Chat")]
-        )
+        commands = [dict(action, caption="Assistant: Open Chat")]
+        if app == text_app:
+            commands.append(
+                {"command": "studio_manager", "caption": "Assistant: Manager"}
+            )
+        write("Default.sublime-commands", commands)
         keys = [dict(action, keys=["ctrl+alt+space"])]
         if app == text_app:
             send = ["ctrl+enter"] + (
@@ -137,10 +140,15 @@ def original_text_file(name, data):
     """
     prefix = text_app + "/Packages/StudioAssistant/"
     if name.endswith("/Default.sublime-commands"):
-        previous = files()[name].replace(
-            b"Assistant: Open Chat", b"Codex: Ask Assistant"
+        current = json.loads(files()[name])
+        # Older releases shipped only the chat command.
+        return any(
+            digest(data)
+            == digest(
+                json.dumps([dict(current[0], caption=caption)], indent=2).encode()
+            )
+            for caption in ("Assistant: Open Chat", "Codex: Ask Assistant")
         )
-        return digest(data) == digest(previous)
     if name == BRIDGE:
         return (
             digest(data)

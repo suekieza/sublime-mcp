@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 
 import httpx
 
-from sublime_mcp import providers
+from sublime_mcp import agents, providers
 
 
 class Picker:
@@ -29,6 +29,7 @@ class Picker:
         self.name = tk.StringVar(win, current.get("name", "Codex"))
         self.auth = tk.BooleanVar(win, current.get("auth", False))
         self.hint = tk.StringVar(win)
+        self.effort = tk.StringVar(win, current.get("effort", "default"))
         ttk.Label(panel, text="AI provider", font=("TkDefaultFont", 13, "bold")).pack(
             anchor="w"
         )
@@ -36,7 +37,7 @@ class Picker:
             panel,
             textvariable=self.name,
             state="readonly",
-            values=("Codex", "Ollama", "OpenAI", "Compatible"),
+            values=(*agents.TOOLS, *providers.DIRECT),
         )
         choices.pack(fill="x", pady=8)
         choices.bind("<<ComboboxSelected>>", self.refresh)
@@ -83,12 +84,23 @@ class Picker:
             self.current.get("model", "") if name == self.current.get("name") else ""
         )
         self.model.configure(values=())
-        if name == "Codex":
-            self.hint.set("Uses the Codex CLI and your existing sign-in.")
-            return
         ttk.Label(self.fields, text="Model").pack(anchor="w")
         self.model.pack(fill="x", pady=4)
-        if name == "Ollama":
+        if name in agents.TOOLS:
+            if name != "OpenCode":
+                ttk.Label(self.fields, text="Reasoning effort").pack(anchor="w")
+                ttk.Combobox(
+                    self.fields,
+                    textvariable=self.effort,
+                    state="readonly",
+                    values=("default", *agents.EFFORTS),
+                ).pack(fill="x")
+            self.hint.set(
+                "Enter provider/model."
+                if name == "OpenCode"
+                else "Leave model blank to use the CLI default. Check authentication in Manager."
+            )
+        elif name == "Ollama":
             self.hint.set(
                 "Local Ollama server on port 11434. Select an installed model."
             )
@@ -105,9 +117,14 @@ class Picker:
                 self.hint.set(
                     "Start Ollama and reopen the picker, or enter a model name."
                 )
-        elif name == "OpenAI":
+        elif name in providers.ENDPOINTS:
             self.hint.set(
-                "OpenAI API uses OPENAI_API_KEY. API billing is separate from Codex."
+                "Direct API · Set "
+                + providers.ENDPOINTS[name][1]
+                + " and restart Sublime."
+            )
+            ttk.Button(self.fields, text="Discover models", command=self.discover).pack(
+                anchor="w"
             )
         else:
             ttk.Label(
@@ -123,6 +140,19 @@ class Picker:
                 "Use a trusted Chat Completions server. Leave authentication off for local servers without a key."
             )
 
+    def discover(self):
+        """Query the selected provider only after an explicit catalog request."""
+        from sublime_mcp.manager import catalog
+
+        try:
+            models = catalog({"name": self.name.get()})
+            self.model.configure(values=models)
+            self.hint.set(
+                f"{len(models)} models returned. Choose a chat-capable model."
+            )
+        except (ValueError, httpx.HTTPError, KeyError) as exc:
+            self.hint.set(str(exc)[:160])
+
     def apply(self):
         """Save the destination without reading or storing any API key."""
         try:
@@ -131,7 +161,15 @@ class Picker:
                     "name": self.name.get(),
                     "model": self.model.get(),
                     "url": self.endpoint.get(),
-                    "auth": self.auth.get(),
+                    "auth": (
+                        self.auth.get() if self.name.get() == "Compatible" else False
+                    ),
+                    "effort": (
+                        self.effort.get()
+                        if self.effort.get() != "default"
+                        and self.name.get() in ("Pi", "Claude Code", "Codex")
+                        else None
+                    ),
                 }
             )
         except (ValueError, OSError) as exc:

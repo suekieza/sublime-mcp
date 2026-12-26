@@ -287,6 +287,21 @@ def history_messages(session):
     if session["messages"]:
         messages.append(("Current · " + chat_label(session), ""))
         messages.extend(session["messages"])
+    for label, turns in archived_chats(session):
+        messages.append((label, ""))
+        messages.extend(turns)
+    return messages
+
+
+def archived_chats(session):
+    """Return recent saved and in-memory conversations without the active chat.
+
+    Args:
+        session: Current conversation and its local history settings.
+
+    Returns:
+        Up to five prior chats ordered from newest to oldest.
+    """
     previous = list(session.get("archive", []))
     if session.get("local_history"):
         try:
@@ -305,11 +320,8 @@ def history_messages(session):
                 older.append((label, turns))
             previous = older + previous
         except (OSError, ValueError) as exc:
-            messages.append(("History unavailable", str(exc)))
-    for label, turns in reversed(previous[-5:]):
-        messages.append((label, ""))
-        messages.extend(turns)
-    return messages
+            sublime.status_message("History unavailable: " + str(exc))
+    return list(reversed(previous[-5:]))
 
 
 def history_for(messages, budget=12000):
@@ -475,8 +487,10 @@ def provider_route(profile):
         if host in ("localhost", "127.0.0.1", "::1"):
             return "Local endpoint · forwarding depends on server"
         return "Remote endpoint" if host else "Configure endpoint"
-    if name == "OpenAI":
+    if name in ("OpenAI", "OpenRouter", "Anthropic", "Gemini"):
         return "Remote API"
+    if name in ("Claude Code", "Pi", "OpenCode"):
+        return name + " CLI · text requests"
     if name == "Codex":
         return "Codex CLI · may use network"
     return "Provider not configured"
@@ -525,7 +539,16 @@ def chat_header(proposal):
     )
 
 
-PROVIDERS = ("Codex", "Ollama", "OpenAI", "Compatible")
+CLI_AGENTS = ("Codex", "Claude Code", "OpenCode", "Pi")
+DIRECT_SERVICES = (
+    "Ollama",
+    "OpenAI",
+    "Anthropic",
+    "OpenRouter",
+    "Gemini",
+    "Compatible",
+)
+PROVIDERS = CLI_AGENTS + DIRECT_SERVICES
 
 
 def chat_toolbar(profile, title, locked, history, number=1):
@@ -556,7 +579,7 @@ def chat_toolbar(profile, title, locked, history, number=1):
         return html.escape(label) if locked else ui_button(key, label, style)
 
     model = profile.get("model") or (
-        "CLI default" if profile["name"] == "Codex" else "Choose"
+        "CLI default" if profile["name"] in CLI_AGENTS else "Choose"
     )
     return ui_card(
         ui_row(
@@ -564,11 +587,13 @@ def chat_toolbar(profile, title, locked, history, number=1):
             + (
                 ""
                 if locked
-                else ui_button("New", "+ New chat") + ui_button("Close", "×")
+                else ui_button("New", "+ New chat")
+                + ui_button("Manager", "Manager")
+                + ui_button("Close", "×")
             )
         )
         + ui_row(
-            "Provider&nbsp; "
+            ("Agent&nbsp; " if profile["name"] in CLI_AGENTS else "Provider&nbsp; ")
             + button("Provider", profile["name"] + " ▾")
             + " Model&nbsp; "
             + button("Model", model + " ▾"),
@@ -616,6 +641,13 @@ def composer_controls(profile, title, state, edit_mode, proposal):
     if isinstance(proposal, Batch):
         if proposal.applying:
             return ui_card("Applying approved files…")
+        if proposal.overview:
+            return ui_card(
+                ui_row(
+                    ui_button("Summary", "Back to review")
+                    + ui_button("Discard", "Discard all")
+                )
+            )
         choices = (
             ui_button("Approve", "Approve file", "studio-approve")
             + ui_button("Skip", "Skip file")
@@ -630,7 +662,11 @@ def composer_controls(profile, title, state, edit_mode, proposal):
                     proposal.index - len(proposal.accepted),
                 )
             )
-            + ui_row(choices + ui_button("Discard", "Discard all"))
+            + ui_row(
+                choices
+                + (ui_button("Summary", "Files") if proposal.pending() else "")
+                + ui_button("Discard", "Discard all")
+            )
         )
     if proposal:
         count = "{} approved · {} skipped".format(
@@ -688,7 +724,22 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             ),
             True,
         )
-        + ui_row("Mode   " + read + edit, True)
+        + ui_row(
+            "Mode   "
+            + (
+                ui_button("Read", "Read-only")
+                if state.get("planning") or state.get("agent_mode")
+                else read
+            )
+            + ui_button(
+                "Plan", "Plan", "studio-selected" if state.get("planning") else ""
+            )
+            + edit
+            + ui_button(
+                "Agent", "Agent", "studio-selected" if state.get("agent_mode") else ""
+            ),
+            True,
+        )
         + (
             ui_row(ui_button("Scope", "Scope · " + state.get("scope", "Auto") + " ↻"))
             if edit_mode
@@ -1054,6 +1105,71 @@ def source_files(repo, folder, question):
     return sorted(names)
 
 
+REFERENCE = re.compile(
+    r'(?<![\w@])@(?:"([^"\n]+)"|([\w./-]+\.[a-zA-Z0-9]+))'
+    r"(?:#L(\d+)(?:-L?(\d+))?)?(?![\w/#-])"
+)
+
+
+def referenced_text(window, repo, question):
+    """Resolve explicit tracked references from live buffers or UTF-8 files.
+
+    Args:
+        window: Editor window containing the attached checkout.
+        repo: Active Git root.
+        question: User text with @path or @path#Lstart-end references.
+
+    Returns:
+        Bounded labelled excerpts for this request only.
+
+    Raises:
+        ValueError: A path is ambiguous, unavailable, oversized or outside the checkout.
+    """
+    matches = list(REFERENCE.finditer(question))
+    if not matches:
+        return ""
+    if len(matches) > 8:
+        raise ValueError("Attach up to eight file references per request.")
+    root = os.path.realpath(repo)
+    tracked = source_files(root, root, "")
+    excerpts = []
+    for ref in matches:
+        name = ref[1] or ref[2]
+        candidates = (
+            [name]
+            if name in tracked
+            else [path for path in tracked if os.path.basename(path) == name]
+        )
+        if len(candidates) != 1:
+            raise ValueError("Use a unique tracked source path for @" + name)
+        relative = candidates[0]
+        path = os.path.normpath(os.path.join(root, relative))
+        view = window.find_open_file(path)
+        if view:
+            if view.is_loading() or view.size() > 500000:
+                raise ValueError("Source unavailable or too large: " + relative)
+            text = contents(view)
+        else:
+            with open(path, encoding="utf-8-sig") as stream:
+                text = stream.read(500001)
+        if len(text) > 500000 or "\x00" in text:
+            raise ValueError("Binary or oversized reference: " + relative)
+        lines = text.splitlines(keepends=True)
+        start = int(ref[3] or 1)
+        end = int(ref[4] or ref[3] or max(1, len(lines)))
+        if not 1 <= start <= end <= max(1, len(lines)):
+            raise ValueError("Invalid line range for " + relative)
+        excerpts.append(
+            "{} lines {}-{}\n{}".format(
+                relative, start, end, "".join(lines[start - 1 : end])
+            )
+        )
+    result = "\n\n".join(excerpts)
+    if len(result) > 60000:
+        raise ValueError("Limit references to 60,000 characters using #Lstart-end.")
+    return result
+
+
 class FileEdit:
     """Bind one provider response to a locally chosen file and source snapshot."""
 
@@ -1091,6 +1207,7 @@ class Batch:
         self.index = 0
         self.results = []
         self.applying = False
+        self.overview = False
 
     def pending(self):
         """Return whether a file still needs a decision."""
@@ -1362,8 +1479,12 @@ class Chat:
         self.footer = None
         self.menu = None
         self.history = False
+        self.resume_options = []
         self.scope = "Auto"
         self.edit_mode = False
+        self.planning = False
+        self.plan = None
+        self.agent_mode = False
         self.proposal = None
         self.authorized = None
 
@@ -1409,6 +1530,7 @@ class Chat:
         self.toolbar.settings().set("scroll_past_end", False)
         self.header = sublime.PhantomSet(self.toolbar, "studio_header")
         self.log = self.create("Conversation")
+        self.file_links = sublime.PhantomSet(self.log, "studio_files")
         self.log.set_read_only(True)
         self.log.set_syntax_file("Packages/Markdown/Markdown.sublime-syntax")
         self.prompt = self.create("Ask Assistant")
@@ -1436,6 +1558,9 @@ class Chat:
             return
         self.scope = "Auto"
         self.edit_mode = False
+        self.planning = False
+        self.plan = None
+        self.agent_mode = False
         self.history = False
         self.source = source
         self.repo, self.title, self.context = source_context(self.window, source)
@@ -1521,7 +1646,33 @@ class Chat:
         )
         if self.log.settings().get("syntax") != syntax:
             self.log.set_syntax_file(syntax)
-        replace(self.log, body + "\n")
+        overview = isinstance(self.proposal, Batch) and self.proposal.overview
+        replace(self.log, ("\n" if overview else body) + "\n")
+        if getattr(self, "file_links", None):
+            links = []
+            if overview:
+                batch = self.proposal
+                rows = []
+                for i in range(batch.index, len(batch.changes)):
+                    item = batch.changes[i]
+                    diff = item.preview().splitlines()[2:]
+                    added = sum(line.startswith("+") for line in diff)
+                    removed = sum(line.startswith("-") for line in diff)
+                    rows.append(
+                        ui_row(
+                            ui_button("File" + str(i), item.name)
+                            + " +{}  −{}".format(added, removed)
+                        )
+                    )
+                links.append(
+                    sublime.Phantom(
+                        sublime.Region(0),
+                        ui_card("Pending files" + "".join(rows)),
+                        sublime.LAYOUT_BLOCK,
+                        self.click,
+                    )
+                )
+            self.file_links.update(links)
         self.header.update(
             [
                 sublime.Phantom(
@@ -1556,10 +1707,39 @@ class Chat:
         markup = composer_controls(
             profile,
             self.title,
-            dict(self.session, scope=self.scope),
+            dict(
+                self.session,
+                scope=self.scope,
+                planning=self.planning,
+                agent_mode=self.agent_mode,
+            ),
             self.edit_mode,
             self.proposal,
         )
+        if (
+            self.plan
+            and not self.history
+            and not self.session["busy"]
+            and not self.menu
+        ):
+            markup = ui_card(
+                ui_row(
+                    ui_button("ApprovePlan", "Approve plan", "studio-approve")
+                    + ui_button("ModifyPlan", "Modify")
+                    + ui_button("CancelPlan", "Cancel")
+                )
+                + ui_row(
+                    "Approval prepares an edit request. Review each diff before applying."
+                )
+            )
+        elif self.agent_mode and not self.session["busy"] and not self.menu:
+            markup = markup.replace(
+                "</body>",
+                ui_row(
+                    "Attach read-only context: @git:status · @git:diff · @git:staged · @git:branches"
+                )
+                + "</body>",
+            )
         if self.menu and not self.session.get("choosing"):
             markup = self.picker_markup()
         elif self.history:
@@ -1571,7 +1751,14 @@ class Chat:
                     else "Local history · Off"
                 )
                 buttons += ui_button("LocalHistory", label)
-            markup = ui_card(ui_row(buttons))
+            if self.session["messages"]:
+                buttons += ui_button("Rewind", "Rewind last turn")
+            self.resume_options = archived_chats(self.session)
+            links = "".join(
+                ui_button("Resume" + str(i), "Resume " + title.split(" · ")[0])
+                for i, (title, _) in enumerate(self.resume_options)
+            )
+            markup = ui_card(ui_row(buttons) + (ui_row(links) if links else ""))
         self.controls.update(
             [
                 sublime.Phantom(
@@ -1594,7 +1781,13 @@ class Chat:
         if self.closed or not self.footer or not self.session:
             return
         items = []
-        if not (self.menu or self.history or self.proposal or self.session["busy"]):
+        if not (
+            self.menu
+            or self.history
+            or self.proposal
+            or self.plan
+            or self.session["busy"]
+        ):
             end = sublime.Region(self.prompt.size())
             if self.prompt.size() == 1 and not composer_text(self.prompt):
                 hint = (
@@ -1722,6 +1915,7 @@ class Chat:
             archive.append((chat_label(self.session), turns))
             save_history(self.session)
             del archive[:-5]
+        self.plan = None
         self.session.pop("chat_id", None)
         self.session.update(messages=[], chat_number=number + 1)
         self.history = False
@@ -1736,6 +1930,54 @@ class Chat:
         self.window.focus_view(self.prompt)
         sublime.status_message("Started chat {}".format(self.session["chat_number"]))
 
+    def resume_chat(self, index):
+        """Fork an archived conversation after confirming its destination.
+
+        Args:
+            index: Index of the transcript displayed in History.
+        """
+        if index >= len(self.resume_options):
+            return
+        label, rows = self.resume_options[index]
+        profile = self.session.get("provider", {"name": "Codex"})
+        destination = " · ".join(
+            filter(None, [profile["name"], profile.get("model"), profile.get("url")])
+        )
+        if not sublime.ok_cancel_dialog(
+            "Resume {} with {}? Previous turns will accompany your next request. "
+            "The current file stays attached in read-only mode.".format(
+                label, destination
+            ),
+            "Resume chat",
+        ):
+            return
+        self.archive_chat(composer_text(self.prompt))
+        messages = [(a, b) for a, b in rows if a != "Unsent draft"]
+        draft = next((b for a, b in rows if a == "Unsent draft"), "")
+        self.session.update(messages=messages, draft=draft)
+        self.edit_mode = self.planning = self.agent_mode = False
+        self.scope = "Auto"
+        replace(self.prompt, "\n" + draft)
+        self.render()
+        self.window.focus_view(self.prompt)
+
+    def rewind(self):
+        """Fork the conversation before the last prompt without undoing file edits."""
+        turns = self.session["messages"]
+        index = next(
+            (i for i in reversed(range(len(turns))) if turns[i][0] == "You"), None
+        )
+        if index is None:
+            return
+        self.archive_chat(composer_text(self.prompt))
+        self.session.update(messages=turns[:index], draft=turns[index][1])
+        self.edit_mode = self.planning = self.agent_mode = False
+        self.scope = "Auto"
+        replace(self.prompt, "\n" + turns[index][1])
+        self.render()
+        self.window.focus_view(self.prompt)
+        sublime.status_message("Last prompt restored. File edits are unchanged.")
+
     def picker_markup(self):
         """Use fixed links and the native editor for settings input.
 
@@ -1746,23 +1988,37 @@ class Chat:
         field = menu["field"]
         profile = menu["profile"]
         if field == "Provider":
-            choices = "".join(ui_button(name, name) for name in PROVIDERS)
+            choices = "Agents  " + "".join(ui_button(name, name) for name in CLI_AGENTS)
+            choices += "<br>Assistant Direct  " + "".join(
+                ui_button(name, name) for name in DIRECT_SERVICES
+            )
         else:
             choices = "<b>" + html.escape(profile["name"]) + " · " + field + "</b> "
             if field == "Model":
                 choices += ui_button("Use", "Use model", "studio-primary")
-                if profile["name"] == "Codex":
+                if profile["name"] in ("Codex", "Claude Code", "Pi"):
                     choices += ui_button("Default", "CLI default")
+                    choices += ui_button(
+                        "Effort", "Effort · " + profile.get("effort", "default")
+                    )
+                if profile["name"] in DIRECT_SERVICES and profile["name"] != "Ollama":
+                    choices += ui_button("Discover", "Discover models")
                 if profile["name"] == "Compatible":
                     choices += ui_button("Endpoint", "Endpoint")
             else:
                 choices += ui_button(
                     "Auth", "API key: " + ("on" if profile.get("auth") else "off")
                 ) + ui_button("Use", "Next")
+        models = menu.get("models", [])
+        offset = menu.get("offset", 0)
         options = "".join(
             ui_button("pick" + str(i), name)
-            for i, name in enumerate(menu.get("models", []))
+            for i, name in enumerate(models[offset : offset + 6], offset)
         )
+        if offset:
+            options += ui_button("PrevModels", "← Previous")
+        if offset + 6 < len(models):
+            options += ui_button("NextModels", "Next →")
         return ui_card(
             ui_row(choices + ui_button("Cancel", "Cancel"), True)
             + (ui_row(options, True) if options else "")
@@ -1782,6 +2038,7 @@ class Chat:
         menu.update(
             field=field,
             models=[],
+            offset=0,
             hint=(
                 "Base URL below · API key uses SUBLIME_ASSISTANT_API_KEY"
                 if endpoint
@@ -1806,9 +2063,10 @@ class Chat:
             listing: Whether to query local models instead of saving the profile.
         """
         menu, session = self.menu, self.session
+        manager = menu["field"] == "Manager"
         root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
         if listing:
-            menu["hint"] = "Looking for installed models… or type a model ID below."
+            menu["hint"] = "Discovering models… or type a model ID below."
         else:
             session["choosing"] = True
         self.render()
@@ -1826,11 +2084,20 @@ class Chat:
                 return
             if listing and session.get("choosing"):
                 return
+            if manager and "error" in result:
+                self.end_picker()
+                sublime.error_message(result["error"])
+                return
             if "error" in result:
                 menu["hint"] = result["error"]
             elif listing:
                 menu["models"] = result["models"]
-                menu["hint"] = "Choose a model or type an ID below."
+                menu["offset"] = 0
+                menu["hint"] = (
+                    "{} models found. Choose one or type an ID below.".format(
+                        len(menu["models"])
+                    )
+                )
             else:
                 if result["profile"] != session.get("provider"):
                     self.archive_chat()
@@ -1842,11 +2109,21 @@ class Chat:
         def worker():
             """Perform the request off the UI thread and schedule delivery."""
             try:
+                args = ["--save-provider"]
+                if manager:
+                    args = ["--manager", "--json"]
+                elif listing:
+                    args = [
+                        (
+                            "--list-local"
+                            if menu["profile"]["name"] == "Ollama"
+                            else "--list-models"
+                        )
+                    ]
                 out = subprocess.check_output(
-                    assistant_command(root)
-                    + ["--list-local" if listing else "--save-provider"],
+                    assistant_command(root) + args,
                     input=data,
-                    timeout=12,
+                    timeout=None if manager else 15,
                     creationflags=0x08000000 if os.name == "nt" else 0,
                 )
                 result = json.loads(out.decode("utf8"))
@@ -1878,6 +2155,26 @@ class Chat:
             if profile.get("name") != action:
                 menu["profile"] = {"name": action}
             self.input_field("Endpoint" if action == "Compatible" else "Model")
+            return
+        if action in ("NextModels", "PrevModels"):
+            offset = menu.get("offset", 0) + (6 if action == "NextModels" else -6)
+            if 0 <= offset < len(menu.get("models", [])):
+                menu["offset"] = offset
+                self.render()
+            return
+        if action == "Discover":
+            self.provider_task(True)
+            return
+        if action == "Effort":
+            levels = ("default", "low", "medium", "high")
+            level = levels[
+                (levels.index(profile.get("effort", "default")) + 1) % len(levels)
+            ]
+            if level == "default":
+                profile.pop("effort", None)
+            else:
+                profile["effort"] = level
+            self.render()
             return
         if action == "Endpoint":
             profile["model"] = composer_text(self.prompt).strip()
@@ -1929,7 +2226,14 @@ class Chat:
         if self.menu and action != "Close":
             self.pick(action)
             return
-        if action in ("Provider", "Model"):
+        if action == "Manager":
+            self.menu = {
+                "field": "Manager",
+                "draft": composer_text(self.prompt),
+                "profile": dict(self.session.get("provider", {"name": "Codex"})),
+            }
+            self.provider_task()
+        elif action in ("Provider", "Model"):
             profile = dict(self.session.get("provider", {"name": "Codex"}))
             self.menu = {
                 "field": "Provider",
@@ -1941,6 +2245,10 @@ class Chat:
                 self.input_field("Model")
             else:
                 self.render()
+        elif self.history and action.startswith("Resume") and action[6:].isdigit():
+            self.resume_chat(int(action[6:]))
+        elif self.history and action == "Rewind":
+            self.rewind()
         elif action == "LocalHistory" and self.history:
             self.toggle_history()
         elif action in ("Chat", "History"):
@@ -1949,9 +2257,27 @@ class Chat:
         elif action == "Scope" and self.edit_mode:
             self.scope = SCOPES[(SCOPES.index(self.scope) + 1) % len(SCOPES)]
             self.render()
-        elif action == "Mode":
-            self.edit_mode = not self.edit_mode
+        elif action in ("Read", "Mode", "Plan", "Agent"):
+            self.edit_mode = action == "Mode" and not self.edit_mode
+            self.planning = action == "Plan"
+            self.agent_mode = action == "Agent"
+            self.plan = None
             self.render()
+        elif action in ("ApprovePlan", "ModifyPlan", "CancelPlan") and self.plan:
+            question, answer = self.plan
+            self.plan = None
+            self.planning = action == "ModifyPlan"
+            self.edit_mode = action == "ApprovePlan"
+            draft = composer_text(self.prompt)
+            if self.edit_mode:
+                draft = (
+                    (question + "\n" + draft).rstrip() + "\n\nApproved plan:\n" + answer
+                )
+            elif self.planning:
+                draft = "Revise the plan for " + question + "\n" + draft
+            replace(self.prompt, "\n" + draft)
+            self.render()
+            self.window.focus_view(self.prompt)
         elif action == "Stop":
             cancel(self.session)
             self.session.pop("progress", None)
@@ -2033,7 +2359,7 @@ class Chat:
             payload["buffer_text"] = contents(self.source)
         return payload, proposal
 
-    def start_batch(self, scope, question, shortcut, root, timeout):
+    def start_batch(self, scope, question, shortcut, root, timeout, references=""):
         """Discover candidate files and ask before sending source to the provider.
 
         Args:
@@ -2042,6 +2368,7 @@ class Chat:
             shortcut: Preset action, or None for a typed request.
             root: Assistant installation directory.
             timeout: Maximum provider time per file in seconds.
+            references: Explicit context shared with every reviewed file.
         """
         session = self.session
         repo = os.path.realpath(self.repo)
@@ -2053,6 +2380,8 @@ class Chat:
             folder = os.path.dirname(os.path.realpath(self.source.file_name()))
         profile = dict(session.get("provider", {"name": "Codex"}))
         payload = dict(repo=repo, question=question, provider=profile, history="")
+        if references:
+            payload["references"] = references
         job = session["job"] = Job(timeout)
         session["busy"] = True
         session["progress"] = "Finding tracked source files…"
@@ -2180,6 +2509,17 @@ class Chat:
         """
         if batch.applying:
             return
+        if action == "Summary" and batch.pending():
+            batch.overview = not batch.overview
+            self.render()
+            return
+        if batch.overview and action.startswith("File") and action[4:].isdigit():
+            index = int(action[4:])
+            if batch.index <= index < len(batch.changes):
+                batch.changes.insert(batch.index, batch.changes.pop(index))
+                batch.overview = False
+                self.render()
+            return
         if action == "Discard":
             self.dismiss("Discarded all proposed files. Nothing applied.")
             return
@@ -2290,6 +2630,9 @@ class Chat:
             return
         if self.history:
             return
+        if self.plan:
+            sublime.status_message("Choose Approve plan, Modify or Cancel first.")
+            return
         question = shortcut or contents(self.prompt).strip()
         if session["busy"] or session.get("choosing") or not question:
             return
@@ -2297,11 +2640,15 @@ class Chat:
             self.new_chat()
             return
         editing = self.edit_mode and (not shortcut or shortcut == actions["Refactor"])
-        scope = edit_scope(question, self.scope) if editing else "Auto"
+        # Only user-written instructions can expand scope or attach context.
+        instructions = question.partition("\n\nApproved plan:\n")[0]
+        scope = edit_scope(instructions, self.scope) if editing else "Auto"
         if (
             not editing
+            and not self.planning
+            and not self.agent_mode
             and not shortcut
-            and edit_scope(question, "Auto") in ("Folder", "Repository")
+            and edit_scope(instructions, "Auto") in ("Folder", "Repository")
             and re.search(
                 r"\b(?:update|add|fix|edit|change|rewrite|refactor|convert|replace)\b",
                 question,
@@ -2315,7 +2662,7 @@ class Chat:
                 return
             self.edit_mode = True
             self.scope = "Auto"
-            scope = edit_scope(question, self.scope)
+            scope = edit_scope(instructions, self.scope)
         if not self._refresh_source(scope in ("File", "Folder", "Repository")):
             return
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
@@ -2323,12 +2670,45 @@ class Chat:
         timeout = settings.get("request_timeout_seconds", 300)
         if not isinstance(timeout, int) or timeout < 1:
             timeout = 300
+        try:
+            references = referenced_text(self.window, self.repo, instructions)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            sublime.error_message("File reference: " + str(exc))
+            return
         if scope in ("Folder", "Repository"):
-            self.start_batch(scope, question, shortcut, root, timeout)
+            self.start_batch(scope, question, shortcut, root, timeout, references)
             return
         payload, proposal = self._prepare_request(question, shortcut)
         if payload is None:
             return
+        planning = self.planning and not shortcut
+        if references:
+            payload["references"] = references
+        if planning:
+            payload["plan"] = True
+            self.plan = None
+        if self.agent_mode:
+            tools = sorted(
+                set(
+                    re.findall(
+                        r"(?<!\w)@git:(status|diff|staged|branches|log|conflicts)\b",
+                        instructions,
+                    )
+                )
+            )
+            if tools:
+                if not sublime.ok_cancel_dialog(
+                    "Include Git "
+                    + ", ".join(tools)
+                    + " from "
+                    + self.repo
+                    + " in the request to "
+                    + payload["provider"]["name"]
+                    + "?",
+                    "Include Git context",
+                ):
+                    return
+            payload["reviews"] = tools
         job = session["job"] = Job(timeout)
         session["busy"] = True
         session["messages"].append(("You", question))
@@ -2349,6 +2729,8 @@ class Chat:
                 return
             session.pop("job")
             session["busy"] = False
+            if planning and role == "Assistant":
+                self.plan = (question, answer)
             if proposal and role == "Assistant":
                 try:
                     if self.closed or not proposal.valid(self.window):
@@ -2408,6 +2790,61 @@ class Chat:
             and self.source.window() == self.window
         ):
             self.window.focus_view(self.source)
+
+
+class StudioConnectBackendCommand(sublime_plugin.WindowCommand):
+    """Connect a packaged frontend to an existing trusted Assistant backend."""
+
+    def run(self):
+        """Prompt for a local checkout without downloading or executing code."""
+        current = sublime.load_settings("StudioAssistant.sublime-settings").get(
+            "root", ""
+        )
+        self.window.show_input_panel(
+            "Trusted Assistant backend folder", current, self.connect, None, None
+        )
+
+    def connect(self, value):
+        """Validate the launcher and remember its root in user settings.
+
+        Args:
+            value: Path containing assistant.py and the virtual environment.
+        """
+        root = os.path.expanduser(value.strip().strip('"'))
+        try:
+            assistant_command(root)
+        except ValueError as exc:
+            sublime.error_message(str(exc))
+            return
+        if not sublime.ok_cancel_dialog(
+            "Assistant will run Python code here. Only connect a trusted checkout.\n"
+            + root,
+            "Connect backend",
+        ):
+            return
+        name = "StudioAssistant.sublime-settings"
+        sublime.load_settings(name).set("root", root)
+        sublime.save_settings(name)
+        sublime.status_message("Assistant backend connected")
+
+
+class StudioManagerCommand(sublime_plugin.WindowCommand):
+    """Launch the shared manager with or without an active assistant pane."""
+
+    def run(self):
+        """Apply destination changes to the open pane when available."""
+        pane = panes.get(self.window.id())
+        if pane:
+            pane.click("Manager")
+            return
+        root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
+        try:
+            subprocess.Popen(
+                assistant_command(root) + ["--manager"],
+                creationflags=0x08000000 if os.name == "nt" else 0,
+            )
+        except (OSError, ValueError) as exc:
+            sublime.error_message(str(exc))
 
 
 class StudioAssistantCommand(sublime_plugin.WindowCommand):

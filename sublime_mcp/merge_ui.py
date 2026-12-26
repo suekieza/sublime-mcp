@@ -52,6 +52,7 @@ class Companion:
         self.provider = providers.load()
         self.picker = control(header, self.provider_label(), self.choose_provider)
         self.picker.pack(side="left")
+        control(header, "Manager", self.open_manager).pack(side="left", padx=5)
 
         self.pin_button = control(header, "Unpin", self.pin)
         self.pin_button.pack(side="right")
@@ -220,9 +221,7 @@ class Companion:
                     else (
                         "removed"
                         if line.startswith("-")
-                        else "section"
-                        if line.startswith("@@")
-                        else ""
+                        else "section" if line.startswith("@@") else ""
                     )
                 )
             self.log.insert("end", line + "\n", tag)
@@ -360,11 +359,25 @@ class Companion:
             :32
         ]
 
+    def open_manager(self):
+        """Manage optional agents, privacy and model tests without changing Git state."""
+        from sublime_mcp.manager import show
+
+        if not self.busy:
+            self.select_profile(show(self.win, self.provider))
+
     def choose_provider(self):
         """Never forward previous messages when switching models."""
         if self.busy:
             return
-        selected = choose(self.win, self.provider)
+        self.select_profile(choose(self.win, self.provider))
+
+    def select_profile(self, selected):
+        """Clear prior messages when the active destination changes.
+
+        Args:
+            selected: Profile chosen by the user, or None on cancellation.
+        """
         if selected and selected != self.provider:
             self.provider = selected
             self.history.clear()

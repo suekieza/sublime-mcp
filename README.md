@@ -24,6 +24,69 @@ actions, an explicit editing mode and a dedicated proposal-review state.
 The provider label describes the configured endpoint, not a connectivity
 test or a guarantee that requests stay offline.
 
+## Assistant Manager
+
+Open **Assistant: Manager** from the Sublime Text Command Palette or click
+**Manager** in the Text or Merge assistant. **Configure** selects a destination.
+The diagnostic panel checks CLI versions, Codex sign-in, environment variable
+presence, Git, npm and Ollama. A present key still needs a successful API call
+to establish that it works.
+
+- **Check updates** queries the public npm registry for detected agent packages.
+  Install, Update and Uninstall require npm and confirmation. They affect global
+  npm packages. For standalone installations use the original installer to
+  remove or upgrade the CLI.
+- **Test selected model** sends synthetic prompts through the selected route.
+  This can incur API charges. **Test local model** checks the selected Ollama
+  tag without changing the active profile. Checks cover chat, an exact JSON
+  edit and a commit subject. The Ollama test also asks for a synthetic tool
+  call without executing it. Compare up to three runs per model while the
+  manager stays open. A passing sample does not guarantee every future result.
+- **Download Ollama model** asks for the tag and confirms the download. Refresh
+  diagnostics after it finishes. The status line reports layer progress.
+
+### Privacy and permissions
+
+**Apply privacy** saves a shared preference for Text and Merge. **Cloud allowed**
+retains the existing explicit destination by default. A failed request never
+switches providers. **Ask before sharing** shows the outgoing prompt, source
+and conversation context for each inference request. This can mean several
+confirmations for a large edit or commit draft. **Local only** requires the
+loopback Ollama service and rejects obvious cloud tags, remote model metadata
+and unknown model details. Use a trusted local server. These checks cannot
+enforce network isolation of another process.
+
+The built-in secret check blocks common token and private key patterns in
+outgoing context outside Local only mode. It can miss sensitive information
+or flag examples. Review attachments before sending. Credentials for direct
+services come from the environment. The manager never displays their values.
+
+| Mode | What the assistant can do |
+| --- | --- |
+| Read-only | Answer questions and explain attached text. |
+| Plan | Draft a checklist. Modify or cancel it, or approve it to prepare an editable request. Sending that request still requires diff review. |
+| Edit with approval | Propose literal replacements for the selected scope. |
+| Agent | Collect explicitly named Git reports after confirmation, then ask the selected model about the results. |
+
+In Agent mode, try `Review @git:diff and @git:staged alongside @README.md`.
+The other reports are `@git:status`, `@git:branches`, `@git:log` and
+`@git:conflicts`. The built-in agent calls the existing read-only Git review
+functions. It does not run model-generated commands or stage files.
+
+### File references and chat history
+
+Use `@providers.py`, `@sublime_mcp/assistant.py#L120-180` or
+`@"docs/file name.md"#L3`. Paths are relative to the Git root. A basename
+must be unique unless it names a file at the repository root. Use tracked
+source files. The current window's live text takes priority over disk.
+Requests accept eight references and 60,000 characters total. References are
+read-only context, including when repeated across a batch.
+
+**History** offers **Resume** for prior chats and **Rewind last turn** for
+the current one. Both create a new conversation in read-only mode. Resume
+asks before reusing prior turns with the current destination. Rewind restores
+the last prompt for editing and leaves applied file changes alone.
+
 ## Choosing an AI provider
 
 Press **Ctrl+Alt+Space** in Sublime Text. Click **Provider** or **Model**
@@ -35,8 +98,7 @@ long replies while the provider and attachment remain visible.
 
 Changing the destination saves the default and starts a fresh conversation.
 Other open sessions keep their previous destination. **History** shows the
-current conversation and up to five earlier chats, newest first. These
-read-only transcripts do not become part of a new conversation's context.
+current conversation and up to five earlier chats, newest first. New chats start without prior context unless you explicitly resume a conversation.
 
 By default, history lasts until the session is evicted, the plugin reloads
 or Sublime closes. In a file-backed workspace, click **Local history · Off**
@@ -53,6 +115,17 @@ In Merge, use the AI button in the header and choose **Use provider**.
 - **Ollama** lists models from the local server on port 11434. Start Ollama
   first and select an installed model such as `qwen3:4b`. Use a local model
   for offline work. Ollama cloud models can send requests off the machine.
+- **Claude Code**, **Pi** and **OpenCode** require separate local CLIs.
+  The adapters request text in a temporary directory with tools disabled.
+  Claude Code uses bare print mode. Pi disables extensions, MCP and context
+  files. OpenCode requires the v2 permission format and an explicit
+  `provider/model` ID. It runs standalone with an isolated configuration
+  and a deny-all policy. Configure credentials appropriate to each CLI.
+  CLI flags and supported models vary by version. In the model picker,
+  Codex, Claude Code and Pi offer optional low, medium and high effort.
+- **Anthropic**, **Gemini** and **OpenRouter** use `ANTHROPIC_API_KEY`,
+  `GEMINI_API_KEY` and `OPENROUTER_API_KEY` respectively. Use **Discover models**
+  to request a catalog from the selected service. Choose a chat-capable model.
 - **OpenAI** uses Chat Completions. Set `OPENAI_API_KEY` in the app's
   environment, restart it and enter your API model name.
 - **Compatible** accepts an OpenAI-compatible Chat Completions base URL
@@ -397,3 +470,15 @@ patterns and private paths. It also runs Gitleaks when available on PATH.
 Refresh the installed copy after reviewing changes to the hook.
 GitHub Actions runs a separate full-history Gitleaks scan on pushes and
 pull requests. CI runs after upload, so check sensitive changes locally first.
+
+## Building the Text package
+
+Run `python -m scripts.build_package` from the checkout to build
+`build/StudioAssistant.sublime-package`. This archive contains the Text
+frontend and platform keymaps. To use it with an existing trusted backend,
+put the archive in Installed Packages and run **Assistant: Connect Backend**.
+Select the checkout containing `assistant.py` and its prepared `.venv`.
+Use either the loose Text plugin installed by the setup script or the packed
+frontend, since loose files override archived ones. For a complete first
+installation, use the source or Windows distribution and its normal installer.
+The package build does not publish a release or submit to Package Control.

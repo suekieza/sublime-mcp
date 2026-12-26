@@ -48,9 +48,34 @@ def editor_request():
 
 def main():
     """Dispatch requests from the installed Text and Merge launchers."""
-    if sys.argv[1:2] in (["--list-local"], ["--save-provider"]):
+    if sys.argv[1:2] == ["--preview-context"]:
+        setup_tk()
+        from sublime_mcp.privacy import preview
+
+        preview()
+    elif sys.argv[1:2] == ["--manager"]:
+        setup_tk()
+        import tkinter as tk
+        from sublime_mcp.manager import show
+
+        root = tk.Tk()
+        root.withdraw()
+        profile = (
+            json.loads(sys.stdin.buffer.read())
+            if "--json" in sys.argv
+            else providers.load()
+        )
+        selected = show(root, profile)
+        root.destroy()
+        if "--json" in sys.argv:
+            sys.stdout.buffer.write(json.dumps({"profile": selected}).encode("utf8"))
+    elif sys.argv[1:2] in (["--list-local"], ["--list-models"], ["--save-provider"]):
         try:
-            if sys.argv[1] == "--list-local":
+            if sys.argv[1] == "--list-models":
+                from sublime_mcp.manager import catalog
+
+                result = {"models": catalog(json.loads(sys.stdin.buffer.read()))}
+            elif sys.argv[1] == "--list-local":
                 result = {"models": providers.ollama_models()}
             else:
                 result = {

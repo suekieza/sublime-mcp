@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from sublime_mcp import providers
+from sublime_mcp import agents, privacy, providers
 from sublime_mcp.platforms import codex_path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,10 +47,14 @@ def ask(repo, question, history, context="", *, editor_only=False, schema=None):
     Raises:
         RuntimeError: Codex fails or the selected provider cannot complete the request.
     """
-    profile = providers.ACTIVE.get()
-    if profile and profile["name"] != "Codex":
-        data = {"previous": history[-12000:], "context": context, "question": question}
+    profile = providers.ACTIVE.get() or {"name": "Codex"}
+    data = {"previous": history[-12000:], "context": context, "question": question}
+    policy = privacy.check(profile, data)
+    if profile["name"] in providers.DIRECT:
         return providers.complete(profile, data, schema)
+    if profile["name"] != "Codex":
+        return agents.external(profile, data, schema)
+    editor_only = editor_only or policy == "Ask before sharing"
     guidance = (
         "Answer from the supplied Sublime Text content. Do not run tools, open files, "
         "or request approval. "
@@ -93,6 +97,10 @@ def ask(repo, question, history, context="", *, editor_only=False, schema=None):
         ]
         if profile and profile.get("model"):
             cmd.append("--model=" + profile["model"])
+        if profile.get("effort"):
+            cmd.extend(
+                ["-c", "model_reasoning_effort=" + json.dumps(profile["effort"])]
+            )
         if not editor_only:
             cmd.extend(["-c", config])
         if schema:
@@ -104,7 +112,7 @@ def ask(repo, question, history, context="", *, editor_only=False, schema=None):
             cmd,
             input=prompt,
             check=False,
-            cwd=repo,
+            cwd=temp if editor_only else repo,
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -186,7 +194,18 @@ EDIT_SCHEMA = {
 }
 
 
-def ask_editor(repo, question, history, context="", buffer_text=None, *, propose=False):
+def ask_editor(
+    repo,
+    question,
+    history,
+    context="",
+    buffer_text=None,
+    *,
+    propose=False,
+    references="",
+    plan=False,
+    reviews=None,
+):
     """Route a text request using the current selection, buffer or open editor tab.
 
     Args:
@@ -196,6 +215,9 @@ def ask_editor(repo, question, history, context="", buffer_text=None, *, propose
         context: Additional source or repository information for the model.
         buffer_text: Optional live buffer contents, including unsaved changes.
         propose: Whether to request a structured edit proposal.
+        references: Explicit read-only file excerpts.
+        plan: Request an implementation checklist without edits.
+        reviews: Confirmed read-only Git operations for the built-in agent.
 
     Returns:
         Assistant reply or serialized edit proposal for review.
@@ -203,6 +225,28 @@ def ask_editor(repo, question, history, context="", buffer_text=None, *, propose
     Raises:
         ValueError: The required selection or source buffer is missing or empty.
     """
+    if plan and propose:
+        raise ValueError("Plans cannot propose edits.")
+    if reviews is not None:
+        from sublime_mcp import server
+
+        if not isinstance(reviews, list) or any(
+            name not in ("status", "diff", "staged", "branches", "log", "conflicts")
+            for name in reviews
+        ):
+            raise ValueError("Unsupported Git review.")
+        references += "\n".join(
+            name + "\n" + server.git_review(repo, name) for name in reviews
+        )
+    if plan:
+        return ask(
+            repo,
+            "Produce a concrete numbered implementation plan only. Identify files, "
+            "risks and verification steps. Do not edit anything.\n" + question,
+            history,
+            {"source": context, "references": references},
+            editor_only=True,
+        )
     if propose:
         if not isinstance(buffer_text, str):
             raise ValueError("Attach a source buffer to propose edits.")
@@ -219,9 +263,21 @@ def ask_editor(repo, question, history, context="", buffer_text=None, *, propose
             repo,
             instruction,
             history,
-            {"target": context, "editable_text": buffer_text},
+            {
+                "target": context,
+                "editable_text": buffer_text,
+                **({"read_only_references": references} if references else {}),
+            },
             editor_only=True,
             schema=EDIT_SCHEMA,
+        )
+    if references or reviews is not None:
+        return ask(
+            repo,
+            question,
+            history,
+            {"source": context, "references": references},
+            editor_only=True,
         )
     if question not in EDITOR_ACTIONS:
         return ask(repo, question, history, context)
@@ -406,9 +462,7 @@ def branch_report(repo, action):
                 prefix = (
                     "Staged + unstaged"
                     if "." not in xy
-                    else "Unstaged"
-                    if xy[0] == "."
-                    else "Staged"
+                    else "Unstaged" if xy[0] == "." else "Staged"
                 )
                 lines.append(prefix + "  " + path)
         if len(changes) > 100:
@@ -423,9 +477,7 @@ def branch_report(repo, action):
             + (
                 "Detached HEAD."
                 if branch == "(detached)"
-                else "Upstream unavailable."
-                if upstream
-                else "No upstream configured."
+                else "Upstream unavailable." if upstream else "No upstream configured."
             )
         )
         return "\n".join(lines)

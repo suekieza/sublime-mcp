@@ -331,6 +331,7 @@ class ChatDesignTests(unittest.TestCase):
             links,
             {
                 "Provider",
+                "Manager",
                 "Model",
                 "Chat",
                 "History",
@@ -341,6 +342,8 @@ class ChatDesignTests(unittest.TestCase):
                 "Review",
                 "Refactor",
                 "Mode",
+                "Plan",
+                "Agent",
                 "Send",
             },
         )
