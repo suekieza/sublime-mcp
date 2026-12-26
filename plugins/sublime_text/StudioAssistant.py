@@ -169,12 +169,13 @@ body { padding: 0.25rem 0 0.45rem; color: var(--foreground);
     border-radius: 0.35rem; border: 1px solid
     color(var(--foreground) blend(var(--background) 17%)); padding: 0.55rem 0.65rem; }
 .studio-row { padding: 0.25rem 0; }
+.studio-actions { line-height: 1.6rem; padding: 0.24rem 0 0.48rem; }
 .studio-title { font-size: 1.05rem; font-weight: bold; }
 .studio-muted { font-size: 0.88rem;
     color: color(var(--background) blend(var(--foreground) 25%)); }
 .studio-btn { display: inline-block; text-decoration: none;
-    color: var(--foreground); padding: 0.25rem 0.55rem;
-    margin: 0.12rem 0.2rem 0.12rem 0; border-radius: 0.3rem;
+    color: var(--foreground); padding: 0.15rem 0.55rem;
+    margin: 0 0.2rem 0 0; border-radius: 0.3rem;
     background-color: color(var(--foreground) blend(var(--background) 10%));
     border: 1px solid color(var(--foreground) blend(var(--background) 22%)); }
 .studio-primary { background-color: #ff9e29; color: #202124; font-weight: bold; }
@@ -193,9 +194,10 @@ def ui_button(action, label, style=""):
     )
 
 
-def ui_row(content):
+def ui_row(content, buttons=False):
     """Group related controls into a row that can wrap on narrow panes."""
-    return '<div class="studio-row">{}</div>'.format(content)
+    style = "studio-row studio-actions" if buttons else "studio-row"
+    return '<div class="{}">{}</div>'.format(style, content)
 
 
 def ui_card(content):
@@ -264,7 +266,8 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             html.escape(provider)
             if busy or choosing or proposal
             else ui_button("Provider", provider + " ▾")
-        )
+        ),
+        buttons=not (busy or choosing or proposal),
     ) + '<div class="studio-route">{}</div>'.format(
         html.escape(provider_route(profile))
     )
@@ -290,17 +293,19 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             + ui_row(
                 decision
                 + ui_button("Discard", "Discard all")
-                + ui_button("Close", "Close")
+                + ui_button("Close", "Close"),
+                buttons=True,
             )
             + '<div class="studio-muted">{}</div>'.format(hint)
         )
 
-    commands = ui_row(ui_button("Close", "Close"))
+    commands = ui_row(ui_button("Close", "Close"), buttons=True)
     if not (busy or choosing):
         commands = ui_row(
             ui_button("New", "+ New chat")
             + ui_button("Copy", "Copy reply")
-            + ui_button("Close", "Close")
+            + ui_button("Close", "Close"),
+            buttons=True,
         )
     if busy or choosing:
         status = "Waiting for the provider…" if busy else "Provider settings open…"
@@ -310,12 +315,13 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             + commands
             + ui_row(
                 "<b>{}</b> ".format(status)
-                + (ui_button("Stop", "Stop") if busy else "")
+                + (ui_button("Stop", "Stop") if busy else ""),
+                buttons=busy,
             )
             + '<div class="studio-muted">Your draft remains editable.</div>'
         )
 
-    shortcuts = ui_row("".join(ui_button(name, name) for name in actions))
+    shortcuts = ui_row("".join(ui_button(name, name) for name in actions), buttons=True)
     selected = '<span class="studio-btn studio-selected">{}</span> '
     read = ui_button("Mode", "Read-only") if edit_mode else selected.format("Read-only")
     edit = (
@@ -336,8 +342,10 @@ def composer_controls(profile, title, state, edit_mode, proposal):
         + commands
         + attachment
         + shortcuts
-        + ui_row('<span class="studio-muted">Mode</span> ' + read + edit)
-        + ui_row(send + '<span class="studio-muted">Ctrl+Enter to send</span>')
+        + ui_row('<span class="studio-muted">Mode</span> ' + read + edit, buttons=True)
+        + ui_row(
+            send + '<span class="studio-muted">Ctrl+Enter to send</span>', buttons=True
+        )
         + '<div class="studio-muted">{}</div>'.format(hint)
     )
 
@@ -588,7 +596,9 @@ class Proposal:
     def preview(self):
         """Show one pending change or the combined approved changes."""
         shown = [self.changes[self.index]] if self.pending() else self.accepted
-        return preview_diff(self.before, edited(self.before, shown), self.name)
+        return preview_diff(
+            self.before, edited(self.before, shown), os.path.basename(self.name)
+        )
 
     def choose(self, approve):
         """Record the current decision and advance to the next change."""
