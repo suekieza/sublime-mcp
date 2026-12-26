@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from html.parser import HTMLParser
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -41,6 +42,8 @@ class ChatTests(unittest.TestCase):
             [[0, 0, 1, 3], [1, 0, 2, 1], [1, 1, 2, 3], [2, 0, 3, 2], [2, 2, 3, 3]],
         )
         self.assertEqual(original["rows"], [0, 0.5, 1])
+        self.assertAlmostEqual(split["cols"][-2], 0.6)
+        self.assertAlmostEqual(split["rows"][-2], 0.55)
 
     def test_submit_and_followup(self):
         """Include the previous reply without clearing a follow-up draft."""
@@ -69,7 +72,7 @@ class ChatTests(unittest.TestCase):
             self.assertEqual(request.call_args.args[1]["context"], pane.context)
             pane.click("Review")
             self.assertIn("answer", request.call_args.args[1]["history"])
-            replace.assert_called_once_with(pane.prompt, "")
+            replace.assert_called_once_with(pane.prompt, "\n")
             pane.click("Copy")
             m.sublime.set_clipboard.assert_called_once_with("answer")
             selected = {"name": "Ollama", "model": "example"}
@@ -109,6 +112,128 @@ class ChatTests(unittest.TestCase):
             self.assertFalse((setup.base / setup.merge_app).exists())
             setup.uninstall()
             self.assertEqual(path.read_text(), old)
+
+
+class LinkParser(HTMLParser):
+    """Inspect native control markup without executing links."""
+
+    def __init__(self):
+        super().__init__()
+        self.links = []
+
+    def handle_starttag(self, tag, attrs):
+        """Collect only real link destinations."""
+        if tag == "a":
+            self.links.append(dict(attrs).get("href"))
+
+
+class ChatDesignTests(unittest.TestCase):
+    """Verify the new UI exposes only valid state-specific actions."""
+
+    def setUp(self):
+        self.m = plugin()
+        self.profile = {"name": "Ollama", "model": '<a href="Apply">fake</a>'}
+
+    def controls(self, busy=False, choosing=False, edit=False, proposal=None):
+        """Return the markup and its actual clickable links."""
+        markup = self.m.composer_controls(
+            self.profile,
+            '<a href="Stop">file</a>',
+            {"busy": busy, "choosing": choosing},
+            edit,
+            proposal,
+        )
+        parser = LinkParser()
+        parser.feed(markup)
+        return markup, set(parser.links)
+
+    def test_idle_and_edit_controls(self):
+        """Model and attachment strings cannot inject actions."""
+        markup, links = self.controls()
+        self.assertEqual(
+            links,
+            {
+                "Provider",
+                "New",
+                "Copy",
+                "Close",
+                "Explain",
+                "Review",
+                "Refactor",
+                "Mode",
+                "Send",
+            },
+        )
+        self.assertIn("&lt;a href=", markup)
+        self.assertIn("Local endpoint · model may use cloud", markup)
+        self.assertIn("Send ↗", markup)
+        self.assertIn("Propose edits", self.controls(edit=True)[0])
+
+    def test_busy_and_settings_controls(self):
+        """Only stop/close are available while a request runs."""
+        self.assertEqual(self.controls(busy=True)[1], {"Stop", "Close"})
+        self.assertEqual(self.controls(choosing=True)[1], {"Close"})
+
+    def test_proposal_controls(self):
+        """Applying is offered only for the final reviewed batch."""
+        proposal = Mock(index=1, accepted=["approved"], changes=[1, 2])
+        proposal.pending.return_value = True
+        proposal.name = "<unsafe>.py"
+        proposal.summary = '<a href="Apply">fake</a>'
+        markup, links = self.controls(proposal=proposal)
+        self.assertEqual(links, {"Approve", "Skip", "Discard", "Close"})
+        self.assertIn("1 approved · 0 skipped", markup)
+        header = self.m.chat_header(proposal)
+        self.assertIn("Change 2 of 2", header)
+        self.assertIn("&lt;unsafe&gt;.py", header)
+        parser = LinkParser()
+        parser.feed(header)
+        self.assertEqual(parser.links, [])
+        proposal.pending.return_value = False
+        self.assertEqual(
+            self.controls(proposal=proposal)[1], {"Apply", "Discard", "Close"}
+        )
+
+    def test_provider_destination(self):
+        """Never describe all local endpoints as guaranteed offline."""
+        for profile, expected in (
+            ({"name": "Codex"}, "Codex CLI · may use network"),
+            ({"name": "OpenAI"}, "Remote API"),
+            (
+                {"name": "Compatible", "url": "http://127.0.0.1:1234/v1"},
+                "Local endpoint · forwarding depends on server",
+            ),
+            (
+                {"name": "Compatible", "url": "https://example.org/v1"},
+                "Remote endpoint",
+            ),
+        ):
+            self.assertEqual(self.m.provider_route(profile), expected)
+
+    def test_composer_keeps_draft_without_anchor(self):
+        """The blank first line is reserved for the native block phantom."""
+        with patch.object(self.m, "contents", return_value="\nhello\nworld"):
+            self.assertEqual(self.m.composer_text(Mock()), "hello\nworld")
+        with patch.object(self.m, "contents", return_value="hello"):
+            self.assertEqual(self.m.composer_text(Mock()), "hello")
+
+    def test_render_updates_native_panes(self):
+        """The native transcript remains selectable and controls are phantoms."""
+        window = Mock()
+        window.layout.return_value = dict(
+            cols=[0, 1], rows=[0, 1], cells=[[0, 0, 1, 1]]
+        )
+        pane = self.m.Chat(window, None)
+        pane.log, pane.prompt, pane.header, pane.controls = (Mock() for _ in range(4))
+        pane.title = "example.py · Lines 5–9"
+        pane.session = {"messages": [("Assistant", "Hello")], "busy": False}
+        with patch.object(self.m, "replace") as write:
+            pane.render()
+        write.assert_called_once_with(pane.log, "\n## Assistant\n\nHello\n")
+        pane.header.update.assert_called_once()
+        pane.controls.update.assert_called_once()
+        markup = self.m.sublime.Phantom.call_args.args[1]
+        self.assertIn("example.py · Lines 5–9", markup)
 
 
 class EditorContextTests(unittest.TestCase):
