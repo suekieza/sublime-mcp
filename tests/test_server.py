@@ -20,13 +20,23 @@ class Tests(unittest.TestCase):
 
     @patch("sublime_mcp.server.bridge", return_value=[])
     def test_checkout(self, bridge):
-        """Check branch safety, fast-forward and recovery behavior."""
+        """Check branch safety, fast-forward and recovery behavior.
+
+        Args:
+            bridge: Mock editor bridge reporting unsaved views during checkout.
+        """
         with tempfile.TemporaryDirectory() as d:
             source, local = Path(d) / "origin", Path(d) / "work"
             source.mkdir()
             git(source, "init", "-b", "main")
 
             def commit(repo, name):
+                """Create a commit in the temporary test repository.
+
+                Args:
+                    repo: Working directory of the Git checkout.
+                    name: Filename and commit message for the fixture.
+                """
                 (repo / name).write_text(name)
                 git(repo, "add", name)
                 git(
@@ -73,6 +83,11 @@ class Tests(unittest.TestCase):
         """Connect to the live bridge using the public server entry point."""
 
         async def smoke(repo):
+            """Exercise the live integration and verify the expected result.
+
+            Args:
+                repo: Working directory of the Git checkout.
+            """
             params = StdioServerParameters(
                 command=sys.executable,
                 args=[str(Path(server.__file__).resolve().parents[1] / "server.py")],

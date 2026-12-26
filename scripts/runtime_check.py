@@ -7,13 +7,28 @@ MINIMUM = (3, 11)
 
 
 def check_version(version):
-    """Reject unsupported interpreters even when Python runs with -O."""
+    """Reject unsupported interpreters even when Python runs with -O.
+
+    Args:
+        version: Python version to check against the runtime requirements.
+
+    Raises:
+        RuntimeError: The interpreter is older than the supported minimum.
+    """
     if version < MINIMUM:
         raise RuntimeError("Assistant requires Python 3.11 or newer.")
 
 
 def check_wheels(folder, version):
-    """Reject incompatible CPython-specific wheel sets before invoking pip."""
+    """Reject incompatible CPython-specific wheel sets before invoking pip.
+
+    Args:
+        folder: Directory containing the offline wheel files.
+        version: Python version to check against the runtime requirements.
+
+    Raises:
+        RuntimeError: The offline package does not support the requested Python version.
+    """
     tag = f"cp{version[0]}{version[1]}"
     supported = {}
     for wheel in folder.glob("*.whl"):

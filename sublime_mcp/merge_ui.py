@@ -28,6 +28,11 @@ class Companion:
     """Coordinate a single repository window. Only the Tk thread updates widgets."""
 
     def __init__(self, repo):
+        """Initialize the companion window and repository state.
+
+        Args:
+            repo: Working directory of the Git checkout.
+        """
         self.repo = repo
         self.project = Repo(self.repo)
         self.win = tk.Tk()
@@ -100,7 +105,14 @@ class Companion:
         self.bind_controls(header, tools, toolbar, composer)
 
     def bind_controls(self, header, tools, toolbar, composer):
-        """Wire the toolbar buttons and keyboard shortcuts."""
+        """Wire the toolbar buttons and keyboard shortcuts.
+
+        Args:
+            header: Container for the window title and provider controls.
+            tools: Container for repository tools.
+            toolbar: Container for action buttons.
+            composer: Container for the question input and send controls.
+        """
         control(toolbar, "Clear output", self.clear).pack(side="right")
         actions = (
             "Branch check",
@@ -153,12 +165,17 @@ class Companion:
         )
 
     def start(self, ready):
-        """Report startup once the window has entered the Tk event loop."""
+        """Report startup once the window has entered the Tk event loop.
+
+        Args:
+            ready: Optional path to touch when the window is ready.
+        """
         self.poll()
         self.dispatch("Branch check")
         self.win.after(2500, self.tick)
 
         def initialized():
+            """Signal that the companion window has finished starting."""
             trace("Window state: " + self.win.state())
             if ready is not None and ready.parent.exists():
                 ready.touch()
@@ -182,7 +199,13 @@ class Companion:
         self.log.configure(state="disabled")
 
     def show(self, value, style="", replace=False):
-        """Append styled output or replace a live report without moving the viewport."""
+        """Append styled output or replace a live report without moving the viewport.
+
+        Args:
+            value: Text to display.
+            style: Transcript tag used to format the output.
+            replace: Whether to clear the transcript before displaying the text.
+        """
         self.log.configure(state="normal")
         if replace:
             top = self.log.index("@0,0")
@@ -197,7 +220,9 @@ class Companion:
                     else (
                         "removed"
                         if line.startswith("-")
-                        else "section" if line.startswith("@@") else ""
+                        else "section"
+                        if line.startswith("@@")
+                        else ""
                     )
                 )
             self.log.insert("end", line + "\n", tag)
@@ -211,7 +236,14 @@ class Companion:
             self.log.see(start)
 
     def run(self, caption, work, *, chat=False, watch=False):
-        """Schedule one background task and queue its result for the Tk thread."""
+        """Schedule one background task and queue its result for the Tk thread.
+
+        Args:
+            caption: Label shown while the operation runs.
+            work: Callable that performs the operation off the UI thread.
+            chat: Whether the result belongs to the chat history.
+            watch: Whether to retain the operation for automatic refresh.
+        """
         if self.busy:
             return
         self.live = None
@@ -222,6 +254,7 @@ class Companion:
         destination = self.provider
 
         def worker():
+            """Run the selected task and enqueue its result or error."""
             try:
                 ai_request = chat or caption == "Commit draft"
                 with providers.use(destination) if ai_request else nullcontext():
@@ -250,7 +283,11 @@ class Companion:
         threading.Thread(target=worker, daemon=True).start()
 
     def set_badge(self, health):
-        """Update the branch indicator with its severity and summary."""
+        """Update the branch indicator with its severity and summary.
+
+        Args:
+            health: Status color and message returned by the repository check.
+        """
         level, summary = health
         self.badge.configure(
             text="\u25cf  " + summary,
@@ -258,13 +295,18 @@ class Companion:
         )
 
     def refresh(self, _event=None):
-        """Refresh the badge and any active read-only report in the background."""
+        """Refresh the badge and any active read-only report in the background.
+
+        Args:
+            _event: Optional Tk event supplied by the binding.
+        """
         if self.busy or self.refreshing:
             return
         self.refreshing = True
         target = self.live
 
         def read():
+            """Refresh repository health on a background thread."""
             try:
                 health = self.project.health(details=True)
                 value = str(target.read()) if target else None
@@ -309,7 +351,11 @@ class Companion:
         self.win.after(120, self.poll)
 
     def provider_label(self):
-        """Show which provider will receive the next request."""
+        """Show which provider will receive the next request.
+
+        Returns:
+            Short label for the current provider and model.
+        """
         return ("AI: " + self.provider["name"] + " " + self.provider.get("model", ""))[
             :32
         ]
@@ -327,7 +373,11 @@ class Companion:
             self.show("New chat  /  " + self.provider_label(), "heading")
 
     def send(self, _event=None):
-        """Send the prompt with earlier messages from this window."""
+        """Send the prompt with earlier messages from this window.
+
+        Args:
+            _event: Optional Tk event supplied by the binding.
+        """
         question = self.entry.get().strip()
         if question and not self.busy:
             self.entry.delete(0, "end")
@@ -336,6 +386,11 @@ class Companion:
             include = self.include_status.get()
 
             def respond():
+                """Request a reply using the captured prompt and conversation.
+
+                Returns:
+                    Assistant reply for the captured question.
+                """
                 context = (
                     server.git(self.repo, "status", "--short", "--branch")
                     if include
@@ -360,7 +415,11 @@ class Companion:
             self.show("Detached HEAD. Select a branch first.")
 
     def dispatch(self, name):
-        """Map a toolbar action to a Git report and its refresh policy."""
+        """Map a toolbar action to a Git report and its refresh policy.
+
+        Args:
+            name: Label of the selected repository action.
+        """
         if name in ("Status", "Diff", "Staged", "Log"):
             args = {
                 "Status": ("status", "-sb"),
@@ -383,7 +442,11 @@ class Companion:
             )
 
     def open_tool(self, name):
-        """Load the choices for a modal action before displaying the dialog."""
+        """Load the choices for a modal action before displaying the dialog.
+
+        Args:
+            name: Label of the selected repository action.
+        """
         if self.busy:
             return
         if name == "Pre-push":

@@ -56,14 +56,28 @@ class PlatformTests(unittest.TestCase):
         mainloop = tk.Tk.mainloop
 
         def children(parent):
+            """Walk the widget hierarchy below the supplied container.
+
+            Args:
+                parent: Parent Tk widget.
+
+            Yields:
+                Each descendant widget in traversal order.
+            """
             for widget in parent.winfo_children():
                 yield widget
                 yield from children(widget)
 
         def smoke(window):
+            """Exercise the live integration and verify the expected result.
+
+            Args:
+                window: Companion window under test.
+            """
             window.withdraw()
 
             def inspect():
+                """Inspect the running companion widgets before ending the test."""
                 for widget in children(window):
                     if isinstance(
                         widget, tk.Text

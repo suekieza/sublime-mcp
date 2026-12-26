@@ -20,7 +20,11 @@ def setup_tk():
 
 
 def companion(ready=None):
-    """Open the Merge companion."""
+    """Open the Merge companion.
+
+    Args:
+        ready: Optional path to touch when the window is ready.
+    """
     trace("Starting companion in " + os.getcwd())
     setup_tk()
     from sublime_mcp import server
@@ -31,7 +35,11 @@ def companion(ready=None):
 
 
 def editor_request():
-    """Bind all chunks of one editor request to the active chat."""
+    """Bind all chunks of one editor request to the active chat.
+
+    Returns:
+        Response text for the request read from standard input.
+    """
     payload = json.loads(sys.stdin.buffer.read())
     profile = payload.pop("provider", {"name": "Codex"})
     with providers.use(profile):
@@ -40,7 +48,24 @@ def editor_request():
 
 def main():
     """Dispatch requests from the installed Text and Merge launchers."""
-    if sys.argv[1:2] == ["--provider"]:
+    if sys.argv[1:2] in (["--list-local"], ["--save-provider"]):
+        try:
+            if sys.argv[1] == "--list-local":
+                result = {"models": providers.ollama_models()}
+            else:
+                result = {
+                    "profile": providers.save(json.loads(sys.stdin.buffer.read()))
+                }
+        except Exception as exc:
+            result = {
+                "error": (
+                    "Ollama unavailable. Type a model ID below."
+                    if sys.argv[1] == "--list-local"
+                    else str(exc)
+                )
+            }
+        sys.stdout.buffer.write(json.dumps(result).encode("utf8"))
+    elif sys.argv[1:2] == ["--provider"]:
         setup_tk()
         from sublime_mcp.provider_ui import standalone
 
@@ -79,7 +104,6 @@ def main():
         except Exception as exc:
             trace(repr(exc))
             if os.name == "nt":
-
                 ctypes.windll.user32.MessageBoxW(
                     None, str(exc), "Codex startup error", 0x40010
                 )

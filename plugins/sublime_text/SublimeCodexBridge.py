@@ -20,12 +20,29 @@ class CodexBufferReplaceCommand(sublime_plugin.TextCommand):
     """Apply an editor replacement within one undo operation."""
 
     def run(self, edit, start, end, text):
-        """Replace the requested region in the active edit transaction."""
+        """Replace the requested region in the active edit transaction.
+
+        Args:
+            edit: Sublime edit token for the current transaction.
+            start: Inclusive character offset in the buffer.
+            end: Exclusive character offset in the buffer.
+            text: Replacement text for the requested buffer range.
+        """
         self.view.replace(edit, sublime.Region(start, end), text)
 
 
 def handle(q):
-    """Dispatch a validated editor request on the Sublime main thread."""
+    """Dispatch a validated editor request on the Sublime main thread.
+
+    Args:
+        q: Request dictionary from the local bridge.
+
+    Returns:
+        Operation-specific response to send back through the bridge.
+
+    Raises:
+        ValueError: The request is unsupported or targets a stale or read-only buffer.
+    """
     w = sublime.active_window()
     op = q["op"]
     if op == "list":

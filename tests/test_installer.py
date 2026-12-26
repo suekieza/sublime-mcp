@@ -36,6 +36,7 @@ class InstallerTests(unittest.TestCase):
     """Check installer ownership in an isolated profile."""
 
     def setUp(self):
+        """Prepare an isolated installation directory for each test."""
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.base = Path(folder)
         override = patch.object(setup, "base", self.base)

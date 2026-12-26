@@ -11,6 +11,12 @@ class ToolDialog:
     """Modal controls bound to the repository and worker of a single window."""
 
     def __init__(self, app, name):
+        """Build a companion dialog for the selected repository tool.
+
+        Args:
+            app: Companion window that owns the dialog.
+            name: Display name.
+        """
         self.app = app
         self.project = app.project
         self.name = name
@@ -28,20 +34,38 @@ class ToolDialog:
         self.footer = row(self.dialog, side="bottom", padx=14, pady=14)
 
     def execute(self, task, work):
-        """Close the dialog before handing the task to the background worker."""
+        """Close the dialog before handing the task to the background worker.
+
+        Args:
+            task: Label for the background operation.
+            work: Callable that performs the operation off the UI thread.
+        """
         self.dialog.destroy()
         self.app.run(task, work)
 
     def add(self, text, callback):
-        """Place an action button in the shared footer."""
+        """Place an action button in the shared footer.
+
+        Args:
+            text: Text to display.
+            callback: Function invoked when the button is pressed.
+        """
         control(self.footer, text, callback, True).pack(side="left", padx=4)
 
     def description(self, text):
-        """Add explanatory text above the next input."""
+        """Add explanatory text above the next input.
+
+        Args:
+            text: Text to display.
+        """
         label(self.dialog, text).pack(fill="x", padx=16, pady=5)
 
     def draft_preview(self, staged):
-        """Require the staged snapshot to match the preview before sending it."""
+        """Require the staged snapshot to match the preview before sending it.
+
+        Args:
+            staged: Staged diff captured before generation.
+        """
         pages = list(diff_pages(staged))
         self.description(
             f"Generate sends all pages to {self.app.provider_label()}. Check for sensitive data first."
@@ -61,7 +85,17 @@ class ToolDialog:
         preview.pack(fill="both", expand=True, padx=16)
 
         def generate():
+            """Start drafting a commit message from the reviewed staging area."""
+
             def draft():
+                """Verify that the staged diff is unchanged before generating a draft.
+
+                Returns:
+                    Proposed commit message for the verified staged changes.
+
+                Raises:
+                    ValueError: The staging area changed after the preview was created.
+                """
                 if self.project.staged() != staged:
                     raise ValueError(
                         "The staging area changed. Reopen Commit draft to preview them."
@@ -74,6 +108,11 @@ class ToolDialog:
         page = 0
 
         def display(index):
+            """Show the selected page of the staged diff.
+
+            Args:
+                index: Zero-based page number.
+            """
             nonlocal page
             page = index
             start, end = pages[page]
@@ -99,7 +138,14 @@ class ToolDialog:
         display(0)
 
     def picker(self, items):
-        """Build a list and return a reader for the current selection."""
+        """Build a list and return a reader for the current selection.
+
+        Args:
+            items: Entries to show in the list.
+
+        Returns:
+            Callable returning the selected entry or None when nothing is selected.
+        """
         box = tk.Listbox(
             self.dialog,
             bg=surface,
@@ -126,13 +172,18 @@ class ToolDialog:
         return lambda: items[box.curselection()[0]] if box.curselection() else None
 
     def compare_branches(self, values):
-        """Select two distinct refs for a read-only diff."""
+        """Select two distinct refs for a read-only diff.
+
+        Args:
+            values: Available branch references for both selectors.
+        """
         self.description("From")
         first = self.picker(values)
         self.description("To")
         second = self.picker(values)
 
         def compare():
+            """Compare the two selected branch references."""
             a, b = first(), second()
             if a and b and a != b:
                 self.execute("Compare", lambda: self.project.compare(a, b))
@@ -144,7 +195,11 @@ class ToolDialog:
         self.add("Show diff", compare)
 
     def choose_entry(self, values):
-        """Show commands applicable to the selected branch, stash or recovery point."""
+        """Show commands applicable to the selected branch, stash or recovery point.
+
+        Args:
+            values: Branches, stashes or recovery entries for the current operation.
+        """
         if self.name == "Checkout":
             self.description(
                 "Local branches switch directly. Origin branches fetch and fast-forward."
@@ -158,9 +213,18 @@ class ToolDialog:
         selected = self.picker(values)
 
         def approved(text):
+            """Ask the user to confirm the selected repository operation.
+
+            Args:
+                text: Text to display.
+
+            Returns:
+                Whether the user confirmed the operation.
+            """
             return messagebox.askyesno(self.name, text, parent=self.dialog)
 
         def inspect():
+            """Preview the selected stash or recovery entry."""
             if not selected():
                 return
             oid = selected().split()[0]
@@ -171,6 +235,7 @@ class ToolDialog:
         if self.name == "Checkout":
 
             def switch():
+                """Confirm and check out the selected branch."""
                 ref = selected()
                 if ref and approved("Switch to " + ref + "?"):
                     self.execute(self.name, lambda: self.project.checkout(ref))
@@ -182,6 +247,7 @@ class ToolDialog:
         if self.name == "Stashes":
 
             def save():
+                """Confirm and save the current working changes in a stash."""
                 msg = simpledialog.askstring(
                     self.name,
                     "Name this stash (tracked and untracked files):",
@@ -193,6 +259,7 @@ class ToolDialog:
                     self.execute("Save stash", lambda: self.project.save(msg))
 
             def restore():
+                """Confirm and apply the selected stash."""
                 item = selected()
                 if item and approved(
                     "Apply this stash? Conflicts are possible.\n" + item
@@ -207,6 +274,7 @@ class ToolDialog:
         elif values:
 
             def recover():
+                """Create a branch from the selected recovery entry after confirmation."""
                 if not selected():
                     return
                 oid = selected().split()[0]

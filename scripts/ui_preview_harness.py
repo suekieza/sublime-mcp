@@ -9,29 +9,57 @@ import sublime_plugin
 
 
 def capture_path(name):
+    """Resolve a capture artifact inside the configured output directory.
+
+    Args:
+        name: Artifact filename relative to the capture directory.
+
+    Returns:
+        Absolute or relative path under the configured capture directory.
+    """
     return os.path.join(os.environ["UI_CAPTURE_DIR"], name)
 
 
 def record(name, content):
+    """Write a UTF-8 artifact for the screenshot runner.
+
+    Args:
+        name: Filename for the capture result.
+        content: UTF-8 text to write to the artifact.
+    """
     with open(capture_path(name), "w", encoding="utf8") as stream:
         stream.write(content)
 
 
 def studio():
+    """Import the installed assistant plugin inside Sublime Text.
+
+    Returns:
+        Loaded StudioAssistant module.
+    """
     return importlib.import_module("StudioAssistant.StudioAssistant")
 
 
 def plugin_loaded():
+    """Schedule the first capture after Sublime finishes loading."""
     sublime.set_timeout(lambda: start(0), 1000)
 
 
 def start(attempt):
+    """Wait for the source view and initialize the capture session.
+
+    Args:
+        attempt: Number of previous attempts to locate the source view.
+    """
     try:
         window = sublime.active_window()
         source = None
         if window:
             for view in window.views():
-                if view.file_name() == os.environ["UI_CAPTURE_SOURCE"] and not view.is_loading():
+                if (
+                    view.file_name() == os.environ["UI_CAPTURE_SOURCE"]
+                    and not view.is_loading()
+                ):
                     source = view
                     break
         if not source:
@@ -53,10 +81,13 @@ def start(attempt):
         pane.session["provider"] = {"name": "Ollama", "model": "qwen3:4b"}
         pane.session["messages"] = [
             ("You", "Review this function. How could I simplify it?"),
-            ("Assistant", "The function writes UTF-8 text and reports errors.\n\n"
-             "Use pathlib.Path.write_text() to replace the manual file handle. "
-             "Keep the try/except so failures still return False.\n\n"
-             "In Edit with approval mode, I can propose this change for review."),
+            (
+                "Assistant",
+                "The function writes UTF-8 text and reports errors.\n\n"
+                "Use pathlib.Path.write_text() to replace the manual file handle. "
+                "Keep the try/except so failures still return False.\n\n"
+                "In Edit with approval mode, I can propose this change for review.",
+            ),
         ]
         studio().replace(pane.prompt, "\nRefactor this function to use pathlib.")
         window.run_command("toggle_minimap")
@@ -71,7 +102,14 @@ def start(attempt):
 
 
 class PreviewHarnessCommand(sublime_plugin.WindowCommand):
+    """Prepare reproducible assistant states for desktop screenshots."""
+
     def run(self, state):
+        """Render the capture scenario and record failures in harness-error.log.
+
+        Args:
+            state: Screenshot scenario to render, either review or final.
+        """
         try:
             module = studio()
             pane = module.panes[self.window.id()]
@@ -79,13 +117,23 @@ class PreviewHarnessCommand(sublime_plugin.WindowCommand):
                 pane.click("Mode")
                 assert pane.edit_mode
                 proposal = module.Proposal(pane.source)
-                proposal.load(json.dumps({"summary": "Use pathlib to simplify writing, while keeping error handling.",
-                    "edits": [
-                        {"old": '        with open(file_path, "w", encoding="utf-8") as handle:\n            handle.write(new_content)',
-                         "new": '        Path(file_path).write_text(new_content, encoding="utf-8")'},
-                        {"old": '        print("Failed to write: {}".format(exc))',
-                         "new": '        print("Could not write {}: {}".format(file_path, exc))'}
-                    ]}))
+                proposal.load(
+                    json.dumps(
+                        {
+                            "summary": "Use pathlib to simplify writing, while keeping error handling.",
+                            "edits": [
+                                {
+                                    "old": '        with open(file_path, "w", encoding="utf-8") as handle:\n            handle.write(new_content)',
+                                    "new": '        Path(file_path).write_text(new_content, encoding="utf-8")',
+                                },
+                                {
+                                    "old": '        print("Failed to write: {}".format(exc))',
+                                    "new": '        print("Could not write {}: {}".format(file_path, exc))',
+                                },
+                            ],
+                        }
+                    )
+                )
                 pane.proposal = proposal
                 pane.render()
                 assert proposal.pending() and proposal.valid(self.window)

@@ -8,7 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(wheels=None):
-    """Package the source and optional wheels, verifying the archive before publication."""
+    """Package the source and optional wheels, verifying the archive before publication.
+
+    Args:
+        wheels: Optional directory containing offline dependency wheels.
+
+    Returns:
+        Path to the verified release archive.
+
+    Raises:
+        ValueError: The wheel directory is empty or archive verification fails.
+    """
     sources = [
         ROOT / name
         for name in (

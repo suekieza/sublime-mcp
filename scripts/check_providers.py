@@ -10,7 +10,18 @@ from sublime_mcp import assistant, providers
 
 
 def editor(profile, **payload):
-    """Run the same JSON subprocess as Sublime Text."""
+    """Run the same JSON subprocess as Sublime Text.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+        **payload: Additional editor request fields.
+
+    Returns:
+        Assistant reply decoded from the launcher response.
+
+    Raises:
+        RuntimeError: The launcher reports an unsuccessful request.
+    """
     request = {"repo": ".", "history": "", "provider": profile, **payload}
     proc = subprocess.run(
         [sys.executable, "assistant.py", "--ask-json"],

@@ -12,6 +12,12 @@ class Picker:
     """Select a provider, keeping the active chat unchanged until confirmation."""
 
     def __init__(self, parent, current):
+        """Initialize the provider picker with the current configuration.
+
+        Args:
+            parent: Parent Tk widget.
+            current: Configuration to preselect when the picker opens.
+        """
         self.result = None
         self.win = win = tk.Toplevel(parent)
         win.title("Assistant  /  AI provider")
@@ -62,7 +68,11 @@ class Picker:
         win.grab_set()
 
     def refresh(self, _event=None):
-        """Only query the local Ollama server when selected."""
+        """Only query the local Ollama server when selected.
+
+        Args:
+            _event: Optional Tk event supplied by the binding.
+        """
         name = self.name.get()
         for widget in self.fields.winfo_children():
             if widget in (self.model, self.endpoint):
@@ -131,14 +141,29 @@ class Picker:
 
 
 def choose(parent, profile):
-    """Wait for selection using the existing Tk event loop."""
+    """Wait for selection using the existing Tk event loop.
+
+    Args:
+        parent: Parent Tk widget.
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Returns:
+        Selected profile, or None if the user cancelled.
+    """
     picker = Picker(parent, profile)
     parent.wait_window(picker.win)
     return picker.result
 
 
 def standalone(profile):
-    """Open settings from the Sublime Text helper or the command line."""
+    """Open settings from the Sublime Text helper or the command line.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Returns:
+        Profile chosen in the standalone picker, or None on cancellation.
+    """
     root = tk.Tk()
     root.withdraw()
     try:

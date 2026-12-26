@@ -40,6 +40,15 @@ class AssistantTests(unittest.TestCase):
         """The CLI receives editor context and a valid MCP configuration."""
 
         def fake(cmd, **kw):
+            """Simulate a successful CLI response without starting a process.
+
+            Args:
+                cmd: Command line for the mocked Codex invocation.
+                **kw: Options supplied to the simulated subprocess.
+
+            Returns:
+                Successful simulated process result.
+            """
             cfg = tomllib.loads(cmd[cmd.index("-c") + 1])
             self.assertIn("sublime", cfg["mcp_servers"])
             self.assertEqual(
@@ -68,6 +77,11 @@ class ToolTests(unittest.TestCase):
         """The review server exposes one tool and can read a fresh checkout."""
 
         async def check(repo):
+            """Verify that the isolated review server exposes only the expected tools.
+
+            Args:
+                repo: Working directory of the Git checkout.
+            """
             params = StdioServerParameters(
                 command=sys.executable, args=["assistant.py", "--review-mcp", repo]
             )
@@ -93,6 +107,12 @@ class LauncherTests(unittest.TestCase):
         """Release Merge after the GUI signals readiness."""
 
         def start(root, ready):
+            """Simulate starting the companion and signaling readiness.
+
+            Args:
+                root: Expected companion working directory.
+                ready: Optional path to touch when the window is ready.
+            """
             self.assertEqual(root, Path.cwd())
             ready.touch()
 
@@ -126,6 +146,12 @@ class BranchTests(unittest.TestCase):
             git = server.git
 
             def commit(repo, msg):
+                """Create a commit in the temporary test repository.
+
+                Args:
+                    repo: Working directory of the Git checkout.
+                    msg: Commit message for the fixture.
+                """
                 git(
                     repo,
                     "-c",
@@ -146,6 +172,14 @@ class BranchTests(unittest.TestCase):
             git(temp, "clone", str(origin), str(local))
 
             def report(name):
+                """Run a branch report against the local fixture.
+
+                Args:
+                    name: Branch report action to exercise.
+
+                Returns:
+                    Branch comparison output for the fixture.
+                """
                 return assistant.branch_report(local, name)
 
             self.assertIn("0 ahead", report("Branch check"))
@@ -182,6 +216,17 @@ class DraftTests(unittest.TestCase):
         calls = []
 
         def reply(_repo, _prompt, _history, context):
+            """Record a model call and return a numbered summary.
+
+            Args:
+                _repo: Simulated repository directory.
+                _prompt: Prompt received by the test double.
+                _history: Prior messages received by the test double.
+                context: Source fragment passed to the simulated model.
+
+            Returns:
+                Numbered response identifying this model call.
+            """
             calls.append(context)
             return "summary" + str(len(calls))
 

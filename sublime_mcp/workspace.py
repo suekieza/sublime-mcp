@@ -15,7 +15,15 @@ from typing import Literal
 
 
 def blocked_tabs(root, tabs):
-    """List unsaved buffers that could interfere with a working tree operation."""
+    """List unsaved buffers that could interfere with a working tree operation.
+
+    Args:
+        root: Resolved root of the working tree.
+        tabs: Editor windows and their open views.
+
+    Returns:
+        Paths of unsaved views in the checkout and labels for untitled buffers.
+    """
     return [
         v["path"] or "untitled"
         for w in tabs
@@ -26,7 +34,17 @@ def blocked_tabs(root, tabs):
 
 
 def markers(text):
-    """Locate conflict regions and reject malformed markers."""
+    """Locate conflict regions and reject malformed markers.
+
+    Args:
+        text: File text containing Git conflict markers.
+
+    Returns:
+        Ordered match objects containing the two sides of each conflict.
+
+    Raises:
+        ValueError: Conflict markers are missing or malformed.
+    """
     pattern = r"(?ms)^<{7,} [^\n]*\n(.*?)^={7,}\r?\n(.*?)^>{7,} [^\n]*(?:\n|\Z)"
     found = list(re.finditer(pattern, text))
     if not found or len(found) != len(re.findall(r"(?m)^<{7,} ", text)):
@@ -35,7 +53,19 @@ def markers(text):
 
 
 def resolve(text, choices):
-    """Replace each validated conflict with its corresponding selection."""
+    """Replace each validated conflict with its corresponding selection.
+
+    Args:
+        text: File text containing Git conflict markers.
+        choices: Resolution for each conflict in source order.
+
+    Returns:
+        File text with each conflict replaced by its selected content.
+
+    Raises:
+        ValueError: Conflict markers are malformed or the number of choices differs from
+            the number of hunks.
+    """
     found = markers(text)
     if len(choices) != len(found):
         raise ValueError("Supply one choice per conflict in order")
@@ -47,7 +77,16 @@ def resolve(text, choices):
 
 
 def snapshot(git, root, file=None):
-    """Save the current commit and optionally back up a file before editing."""
+    """Save the current commit and optionally back up a file before editing.
+
+    Args:
+        git: Callable that runs Git commands in a repository.
+        root: Resolved root of the working tree.
+        file: Optional file to copy alongside the recovery reference.
+
+    Returns:
+        Recovery reference and optional file backup path.
+    """
     name = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:8]
     ref = "refs/sublime-mcp/recovery/" + name
     git(root, "update-ref", ref, "HEAD")
@@ -65,17 +104,44 @@ def snapshot(git, root, file=None):
 
 
 def install(mcp, git, bridge, branch_name):
-    """Register workspace tools with the supplied Git and editor adapters."""
+    """Register workspace tools with the supplied Git and editor adapters.
+
+    Args:
+        mcp: Server on which to register the workspace tools.
+        git: Callable that runs Git commands in a repository.
+        bridge: Adapter for requests to the running editor.
+        branch_name: Callable that validates literal Git branch names.
+    """
 
     @mcp.tool()
     def symbols(query: str, view_id: int = 0):
-        """Find symbols in a live buffer and query the Sublime project definition index."""
+        """Find symbols in a live buffer and query the Sublime project definition index.
+
+        Args:
+            query: Symbol name to look up in the project index.
+            view_id: View identifier, or zero for the active view.
+
+        Returns:
+            Matching buffer symbols and project definitions.
+        """
         return bridge("symbols", view_id=view_id, query=query)
 
     @mcp.tool()
     def references(repo: str, symbol: str):
-        """Find literal whole-word matches in tracked text, including comments. Not
-        semantic references."""
+        """Find literal whole-word matches in tracked text, including comments.
+
+        Matches are textual and do not establish semantic references.
+
+        Args:
+            repo: Working directory of the Git checkout.
+            symbol: Literal identifier to search for in tracked files.
+
+        Returns:
+            Git search output with matching paths and line numbers.
+
+        Raises:
+            ValueError: The search term is not an identifier.
+        """
         if not symbol.isidentifier():
             raise ValueError("Expected an identifier")
         return git(
@@ -84,8 +150,24 @@ def install(mcp, git, bridge, branch_name):
 
     @mcp.tool()
     def preview_edit(view_id: int, revision: int, start: int, end: int, text: str):
-        """Open a read-only unified diff in Sublime. Apply separately using
-        editor_replace with the same revision."""
+        """Open a read-only unified diff without modifying the source.
+
+        To apply a reviewed change, call editor_replace separately with the same
+        revision.
+
+        Args:
+            view_id: Numeric Sublime view identifier.
+            revision: Buffer change count observed when reading the source.
+            start: Inclusive character offset in the buffer.
+            end: Exclusive character offset in the buffer.
+            text: Proposed replacement for the specified range.
+
+        Returns:
+            Preview view metadata or a message indicating that nothing changed.
+
+        Raises:
+            ValueError: The view, revision or replacement range is invalid.
+        """
         data = bridge("read", view_id=view_id, start=0, limit=500000)
         if (
             not view_id
@@ -110,8 +192,16 @@ def install(mcp, git, bridge, branch_name):
 
     @mcp.tool()
     def project_info(repo: str):
-        """Summarize tracked languages, top-level structure and dependency manifests
-        without running project code."""
+        """Summarize tracked languages, top-level entries and dependency manifests.
+
+        This inspects tracked files without executing project code.
+
+        Args:
+            repo: Working directory of the Git checkout.
+
+        Returns:
+            Tracked file statistics, directory structure and dependency information.
+        """
 
         paths = [Path(p) for p in git(repo, "ls-files", "-z").split("\0") if p]
         manifests = {
@@ -180,7 +270,20 @@ def install(mcp, git, bridge, branch_name):
         branch: str = "",
         destination: str = "",
     ):
-        """List worktrees or check out an existing local branch in a new absolute directory."""
+        """List worktrees or check out an existing local branch in a new absolute directory.
+
+        Args:
+            repo: Working directory of the Git checkout.
+            action: Operation selected by the user.
+            branch: Branch name to check against the repository.
+            destination: Absolute directory for the new worktree.
+
+        Returns:
+            Worktree listing or Git output from creating the requested worktree.
+
+        Raises:
+            ValueError: The destination or branch cannot be used for a new worktree.
+        """
         if action == "add":
             branch_name(repo, branch)
             dest = Path(destination)
@@ -197,8 +300,24 @@ def install(mcp, git, bridge, branch_name):
         choices: list[Literal["ours", "theirs", "both"]] | None = None,
         expected_sha256: str = "",
     ):
-        """Inspect UTF-8 merge hunks. Pass choices and review hash to back up and
-        rewrite the file. Stage separately."""
+        """Inspect UTF-8 conflict hunks or write reviewed resolutions after backup.
+
+        Pass choices and the digest from the inspection to rewrite the file. Stage the
+        result separately.
+
+        Args:
+            repo: Working directory of the Git checkout.
+            path: Path to the source file.
+            choices: Resolution for each conflict in source order.
+            expected_sha256: Digest of the file reviewed before choosing resolutions.
+
+        Returns:
+            File digest and hunks for review, or recovery metadata after rewriting.
+
+        Raises:
+            ValueError: The file is unsuitable, has changed since review or has invalid
+                conflict markers.
+        """
         root = Path(git(repo, "rev-parse", "--show-toplevel")).resolve()
         file = root / path
         if file.is_symlink() or file.resolve() != file or not file.is_file():

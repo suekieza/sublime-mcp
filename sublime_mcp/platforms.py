@@ -7,7 +7,20 @@ from platform import machine
 
 
 def layout(platform, home, env):
-    """Return per-user application folders, keymap suffix and interpreter path."""
+    """Return per-user application folders, keymap suffix and interpreter path.
+
+    Args:
+        platform: Operating system identifier from sys.platform.
+        home: User home directory.
+        env: Environment variables used to locate application data.
+
+    Returns:
+        Configuration directory, Text and Merge directory names, keymap platform and
+        interpreter path.
+
+    Raises:
+        RuntimeError: The operating system has no supported installation layout.
+    """
     if platform == "win32":
         return (
             Path(env["APPDATA"]),
@@ -36,7 +49,11 @@ def layout(platform, home, env):
 
 
 def codex_path():
-    """Find a native Codex binary even when the editor lacks a shell PATH."""
+    """Find a native Codex binary even when the editor lacks a shell PATH.
+
+    Returns:
+        Path to the Codex CLI, or None if no executable was found.
+    """
     if os.name == "nt":
         local = Path(os.environ["LOCALAPPDATA"]) / "Programs/OpenAI/Codex/bin/codex.exe"
         direct = str(local) if local.is_file() else shutil.which("codex.exe")

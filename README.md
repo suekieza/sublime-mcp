@@ -26,11 +26,28 @@ test or a guarantee that requests stay offline.
 
 ## Choosing an AI provider
 
-After setup press Ctrl+Alt+Space. In Sublime Text click the provider name
-in the Provider & model row. In Merge use the AI button in the header. Select
-a provider and model, then choose **Use provider**. Changing providers
-starts a fresh conversation and saves a default for new sessions. Other
-open sessions keep their previous destination.
+Press **Ctrl+Alt+Space** in Sublime Text. Click **Provider** or **Model**
+above the conversation. The options appear in the composer. Choose an
+installed Ollama model, enter a model ID and press **Ctrl+Enter**, or choose
+**CLI default** for Codex. **Cancel** restores your draft. The controls, conversation and composer
+occupy three independently resizable groups. Scroll the conversation to read
+long replies while the provider and attachment remain visible.
+
+Changing the destination saves the default and starts a fresh conversation.
+Other open sessions keep their previous destination. **History** shows the
+current conversation and up to five earlier chats, newest first. These
+read-only transcripts do not become part of a new conversation's context.
+
+By default, history lasts until the session is evicted, the plugin reloads
+or Sublime closes. In a file-backed workspace, click **Local history · Off**
+in History to enable local storage. After confirmation, Assistant keeps up
+to six recent conversations in a plain-text JSON file under
+~/.sublime-assistant/history, keyed by the workspace path. Sent messages
+and responses may contain code. Unsent drafts stay in memory. Click
+**Local history · On** to disable storage and confirm deletion of the
+workspace's saved copy. Untitled buffers keep separate in-memory sessions.
+
+In Merge, use the AI button in the header and choose **Use provider**.
 
 - **Codex** is the initial default. It uses the CLI and read-only review tools.
 - **Ollama** lists models from the local server on port 11434. Start Ollama
@@ -219,10 +236,13 @@ In Text, the Assistant opens beside your code with a separate multiline
 composer. The right-hand workspace starts at 40% of the editor width and can
 be resized. The controls adapt to the active color scheme. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
 macOS) or click Send. Select code and press Ctrl+Alt+Space from the editor
-to attach a fresh selection. From the chat the same shortcut closes both
+to attach a fresh selection. From the chat the same shortcut closes all three
 panes and restores the prior layout. Drafts and messages stay in memory
 per window and repository. Untitled buffers have separate conversations.
-New chat clears the conversation. Stop or close the chat to cancel a request.
+**+ New chat** starts a numbered conversation and focuses the blank composer.
+The file, provider, model and mode stay selected. Previous turns and unsent
+drafts are available in **History** for the last five nonempty chats.
+Stop or close the chat to cancel a request.
 The default timeout is 300 seconds. Override `request_timeout_seconds` in
 Packages/User/StudioAssistant.sublime-settings. The assistant retains up to
 40 messages per conversation, sends recent complete turns up to 12,000
@@ -246,9 +266,35 @@ mode for the attached source. Selecting a new attachment resets the mode.
 In edit mode, type a request and click **Propose edits**, or use Refactor.
 Explain and Review still answer without proposing edits.
 
-One selection limits proposed changes to that text. With no selection the
-entire current buffer is supplied, including unsaved changes. Multiple
-selections require narrowing to a single region before editing.
+Click **Scope** to cycle through **Auto**, **Selection**, **File**, **Folder**
+and **Repository**. Explicit scopes take priority. In Auto, requests like
+“add Google style docstrings to this whole repo” or “refactor this folder”
+use the corresponding multi-file scope even with text selected.
+
+#### Folder and repository review
+
+Folder starts at the attached file's directory and includes subdirectories.
+Repository starts at the Git root. Assistant lists tracked source files and asks
+for confirmation before sending their content to the selected provider. Python
+and docstring requests target .py, .pyi and .pyw files. Other requests use the
+source extensions in SOURCE_EXTENSIONS. Untracked files, symbolic links and
+common virtual environment folders are excluded.
+
+Each file is a separate request with its own timeout and no previous chat
+history. The plugin uses current-window drafts when available. Binary, non-UTF-8,
+unavailable or oversized inputs (over 250,000 characters) are skipped or
+reported as failures. **Stop** cancels generation without applying changes.
+
+1. Read each file diff and choose **Approve file** or **Skip file**.
+2. Review the combined diff and confirm **Apply all approved**.
+3. Check the outcome report. Each approved file opens in Sublime. Stale
+   buffers are rejected individually. Use Undo per file and save when ready.
+
+#### Single-file review
+
+In Auto, one selection limits proposed changes to that text. With no selection
+the entire buffer is supplied, including unsaved changes. **File** ignores
+selections. **Selection** requires exactly one nonempty region.
 
 1. Inspect the proposed-edit summary and each syntax-highlighted diff.
    The review controls show the current change number and approved/skipped

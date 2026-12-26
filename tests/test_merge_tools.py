@@ -12,6 +12,7 @@ class Operations(unittest.TestCase):
     """Exercise repository actions against a disposable origin and clone."""
 
     def setUp(self):
+        """Create a temporary Git repository for Merge operations."""
         d = self.enterContext(tempfile.TemporaryDirectory())
         self.origin = Repo(d)
         self.origin.git("init", "-b", "main")
@@ -24,7 +25,12 @@ class Operations(unittest.TestCase):
         self.addCleanup(bridge.stop)
 
     def commit(self, r, content):
-        """Record a change without depending on the user's Git identity."""
+        """Record a change without depending on the user's Git identity.
+
+        Args:
+            r: Repository fixture receiving the commit.
+            content: New contents of the tracked fixture file.
+        """
         (r.root / "file").write_text(content)
         r.git("add", "file")
         r.git(

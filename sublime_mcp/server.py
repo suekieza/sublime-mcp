@@ -22,7 +22,19 @@ folder = (
 
 
 def bridge(op, **args):
-    """Exchange a single expiring request with the Sublime Text plugin."""
+    """Exchange a single expiring request with the Sublime Text plugin.
+
+    Args:
+        op: Operation requested from the editor bridge.
+        **args: Operation-specific fields for the editor bridge.
+
+    Returns:
+        Decoded result returned by the Sublime Text plugin.
+
+    Raises:
+        ValueError: The plugin rejects the operation.
+        TimeoutError: Sublime Text does not respond before the request expires.
+    """
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     req = folder / (uuid.uuid4().hex + ".req")
     tmp = req.with_suffix(".writing")
@@ -49,20 +61,43 @@ def bridge(op, **args):
 
 @mcp.tool()
 def editor_tabs():
-    """List Sublime Text windows, projects, folders and open buffers."""
+    """List Sublime Text windows, projects, folders and open buffers.
+
+    Returns:
+        Window identifiers, workspace folders and open view metadata.
+    """
     return bridge("list")
 
 
 @mcp.tool()
 def editor_open(path: str, line: int = 1):
-    """Open an existing file at a one-based line in Sublime Text."""
+    """Open an existing file at a one-based line in Sublime Text.
+
+    Args:
+        path: Path to the source file.
+        line: One-based line number to open.
+
+    Returns:
+        Mapping containing the opened view ID.
+
+    Raises:
+        FileNotFoundError: The requested path does not exist.
+    """
     return bridge("open", path=str(Path(path).resolve(strict=True)), line=max(1, line))
 
 
 @mcp.tool()
 def editor_read(view_id: int = 0, start: int = 0, limit: int = 30000):
-    """Read unsaved text, selection offsets and available diagnostic regions. Zero
-    selects active tab."""
+    """Read unsaved text, selection offsets and diagnostic regions from a view.
+
+    Args:
+        view_id: View identifier, or zero for the active view.
+        start: First character offset to include.
+        limit: Maximum number of characters to read.
+
+    Returns:
+        Requested text range, revision, selection offsets and diagnostics.
+    """
     return bridge(
         "read", view_id=view_id, start=max(start, 0), limit=max(1, min(limit, 100000))
     )
@@ -70,8 +105,23 @@ def editor_read(view_id: int = 0, start: int = 0, limit: int = 30000):
 
 @mcp.tool()
 def editor_replace(view_id: int, revision: int, start: int, end: int, text: str):
-    """Edit an unsaved buffer using editor_read id and revision. Equal offsets
-    insert. Does not save."""
+    """Replace a range in an unsaved buffer without saving the file.
+
+    Use the revision returned by editor_read. Equal offsets insert text.
+
+    Args:
+        view_id: Numeric Sublime view identifier.
+        revision: Buffer change count observed when reading the source.
+        start: Inclusive character offset in the buffer.
+        end: Exclusive character offset in the buffer.
+        text: Text to insert in place of the selected range.
+
+    Returns:
+        Updated buffer revision and unsaved state.
+
+    Raises:
+        ValueError: The view ID is missing or the revision is no longer editable.
+    """
     if view_id <= 0:
         raise ValueError("Explicit view id required")
     return bridge(
@@ -93,13 +143,34 @@ def editor_command(
         "redo",
     ],
 ):
-    """Run a selected editor action. expand_selection selects lines. show_overlay
-    opens Go To Line."""
+    """Run a supported action on a Sublime Text view.
+
+    Use expand_selection to select lines or show_overlay to open Go To Line.
+
+    Args:
+        view_id: Numeric Sublime view identifier.
+        command: Editor command to execute.
+
+    Returns:
+        Confirmation that the command was dispatched.
+    """
     return bridge("command", view_id=view_id, command=command)
 
 
 def git(repo, *args, codes=(0,)):
-    """Run Git in a resolved directory and surface unexpected failures."""
+    """Run Git in a resolved directory and surface unexpected failures.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        *args: Command arguments in execution order.
+        codes: Git exit codes to treat as successful.
+
+    Returns:
+        Trimmed standard output or diagnostic text if output is empty.
+
+    Raises:
+        ValueError: Git returns an exit code outside the accepted set.
+    """
     p = subprocess.run(
         ["git", "--no-pager", "-C", str(Path(repo).resolve(strict=True)), *args],
         stdin=subprocess.DEVNULL,
@@ -116,7 +187,18 @@ def git(repo, *args, codes=(0,)):
 
 
 def branch_name(repo, branch):
-    """Validate a literal branch name before building a ref."""
+    """Validate a literal branch name before building a ref.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        branch: Branch name to check against the repository.
+
+    Returns:
+        Validated branch name.
+
+    Raises:
+        ValueError: The input is not a valid literal branch name.
+    """
     if not branch or branch.startswith(("-", "@{")) or branch == "HEAD":
         raise ValueError("Expected a literal branch name")
     git(repo, "check-ref-format", "refs/heads/" + branch)
@@ -130,8 +212,22 @@ def merge_open(
     target: str = "",
     line: int = 1,
 ):
-    """Open repository in Sublime Merge. For log/blame supply a file. Search uses
-    current Merge window, e.g. commit hash."""
+    """Open a repository or request a view in Sublime Merge.
+
+    Search uses the current Merge window.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        action: Operation selected by the user.
+        target: File for log or blame, or query for search.
+        line: One-based line number to open.
+
+    Returns:
+        Confirmation that the request was sent to Sublime Merge.
+
+    Raises:
+        ValueError: The selected action lacks a valid target.
+    """
     root = Path(git(repo, "rev-parse", "--show-toplevel"))
     args = [str(root)]
     if action in ("log", "blame"):
@@ -169,7 +265,15 @@ def git_review(
         "status", "branches", "log", "diff", "staged", "conflicts", "reflog", "fetch"
     ] = "status",
 ):
-    """Inspect a trusted Git checkout or refresh its origin remote refs."""
+    """Inspect a trusted Git checkout or refresh its origin remote refs.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        action: Operation selected by the user.
+
+    Returns:
+        Bounded output for the requested Git operation.
+    """
     options = {
         "status": ["status", "-sb"],
         "branches": ["branch", "-avv"],
@@ -186,8 +290,22 @@ def git_review(
 
 @mcp.tool()
 def safe_checkout(repo: str, branch: str, apply: bool = False):
-    """Fetch origin and compare. With apply, track a remote branch and fast-forward
-    only. Refuse dirty, divergent or differently tracked branches."""
+    """Fetch origin and check whether a branch can be switched or advanced safely.
+
+    With apply enabled, use tracking and fast-forward updates only. Refuse dirty,
+    divergent or differently tracked branches.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        branch: Branch name to check against the repository.
+        apply: Whether to perform the checkout after checking its safety.
+
+    Returns:
+        Branch safety report or the resulting status and recovery metadata.
+
+    Raises:
+        ValueError: The branch or working tree fails the safety checks.
+    """
     branch_name(repo, branch)
     remote = "refs/remotes/origin/" + branch
     local = "refs/heads/" + branch
@@ -240,9 +358,23 @@ def git_change(
     action: Literal["stage", "commit", "push", "pull", "ours", "theirs"],
     value: str,
 ):
-    """Only on explicit request. Stage one path, commit staged changes with
-    message, push/pull named current branch, or resolve one merge file by side
-    and stage it."""
+    """Modify a repository only on explicit request.
+
+    Stage one path, commit staged changes, push or pull the current branch, or resolve a
+    conflicted file by choosing one side and staging it.
+
+    Args:
+        repo: Working directory of the Git checkout.
+        action: Operation selected by the user.
+        value: Path, commit message or branch name required by the selected action.
+
+    Returns:
+        Operation result including status or recovery details where applicable.
+
+    Raises:
+        ValueError: The requested path, branch or repository state is unsuitable for the
+            action.
+    """
     if not value.strip():
         raise ValueError("Missing value")
     if action == "commit":

@@ -12,9 +12,21 @@ class Tools(dict):
     """Collect tool registrations without starting an MCP server."""
 
     def tool(self):
-        """Expose the same decorator interface as the production registry."""
+        """Expose the same decorator interface as the production registry.
+
+        Returns:
+            Decorator that records each tool under its function name.
+        """
 
         def register(fn):
+            """Capture a decorated workspace tool for direct invocation.
+
+            Args:
+                fn: Function being registered as a tool.
+
+            Returns:
+                Original function, unchanged by registration.
+            """
             self[fn.__name__] = fn
             return fn
 
@@ -25,6 +37,7 @@ class ReviewTests(unittest.TestCase):
     """Workspace review and conflict handling."""
 
     def setUp(self):
+        """Initialize a temporary workspace and register its test tools."""
         tmp = self.enterContext(TemporaryDirectory())
         self.root = Path(tmp).resolve()
         self.repo = self.root / "project"
@@ -37,11 +50,22 @@ class ReviewTests(unittest.TestCase):
         self.run_git("config", "core.autocrlf", "false")
 
     def run_git(self, *args):
-        """Execute a checked command in the fixture repository."""
+        """Execute a checked command in the fixture repository.
+
+        Args:
+            *args: Command arguments in execution order.
+
+        Returns:
+            Git output from the test repository.
+        """
         return git(self.repo, *args)
 
     def commit(self, text):
-        """Record a version of the shared merge fixture."""
+        """Record a version of the shared merge fixture.
+
+        Args:
+            text: Contents to commit in the test repository.
+        """
         (self.repo / "file.txt").write_bytes(text.encode())
         self.run_git("add", "file.txt")
         self.run_git("commit", "-m", "test")
@@ -100,6 +124,15 @@ class ReviewTests(unittest.TestCase):
         """Preview only the exact editor revision requested."""
 
         def bridge(op, **kwargs):
+            """Simulate reading an editor buffer and previewing its diff.
+
+            Args:
+                op: Simulated editor operation.
+                **kwargs: Editor request fields for the simulated operation.
+
+            Returns:
+                Simulated buffer metadata or the proposed diff.
+            """
             if op == "read":
                 return {"revision": 1, "size": 3, "text": "abc"}
             return kwargs["diff"]

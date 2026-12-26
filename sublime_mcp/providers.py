@@ -16,11 +16,24 @@ ACTIVE = ContextVar("provider", default=None)
 
 
 def validate(profile):
-    """Keep credentials out of saved settings and restrict plaintext to loopback."""
+    """Keep credentials out of saved settings and restrict plaintext to loopback.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Returns:
+        Normalized provider configuration containing no credentials.
+
+    Raises:
+        ValueError: The provider, model or endpoint is invalid.
+    """
     if not isinstance(profile, dict):
         raise ValueError("Choose a valid AI provider.")
     name = profile.get("name")
     if name == "Codex":
+        model = profile.get("model")
+        if isinstance(model, str) and model.strip():
+            return {"name": name, "model": model.strip()}
         return {"name": name}
     if name not in ("Ollama", "OpenAI", "Compatible"):
         raise ValueError("Unknown AI provider. Open the model picker.")
@@ -49,7 +62,11 @@ def validate(profile):
 
 
 def load():
-    """Read the user default outside the checkout."""
+    """Read the user default outside the checkout.
+
+    Returns:
+        Validated settings, a first-run Codex profile or a prompt to select a provider.
+    """
     try:
         return validate(json.loads(CONFIG.read_text(encoding="utf8")))
     except FileNotFoundError:
@@ -59,7 +76,17 @@ def load():
 
 
 def save(profile):
-    """Persist only validated, non-secret settings."""
+    """Persist only validated, non-secret settings.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Returns:
+        Validated configuration written to the user settings file.
+
+    Raises:
+        ValueError: The supplied configuration fails validation.
+    """
     record = validate(profile)
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     temp = CONFIG.with_suffix(".tmp")
@@ -70,7 +97,17 @@ def save(profile):
 
 @contextmanager
 def use(profile):
-    """Pin one destination for all phases of a chat, edit or draft."""
+    """Pin one destination for all phases of a chat, edit or draft.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Yields:
+        Control with the validated profile active until the context exits.
+
+    Raises:
+        ValueError: The profile cannot be validated.
+    """
     token = ACTIVE.set(validate(profile))
     try:
         yield
@@ -79,14 +116,28 @@ def use(profile):
 
 
 def ollama_models():
-    """List installed models without pulling anything."""
+    """List installed models without pulling anything.
+
+    Returns:
+        Model names reported by the local Ollama server.
+    """
     response = httpx.get(OLLAMA + "/api/tags", timeout=3, trust_env=False)
     response.raise_for_status()
     return [entry["name"] for entry in response.json()["models"]]
 
 
 def headers(profile):
-    """Resolve only the credential belonging to the selected API."""
+    """Resolve only the credential belonging to the selected API.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+
+    Returns:
+        Authorization header for the selected service, or an empty mapping.
+
+    Raises:
+        ValueError: The required API key is missing from the environment.
+    """
     if profile["name"] == "OpenAI":
         env = "OPENAI_API_KEY"
     elif profile.get("auth"):
@@ -100,7 +151,19 @@ def headers(profile):
 
 
 def complete(profile, data, schema=None):
-    """Send text only. Never expose MCP tools or execute a model's tool calls."""
+    """Send text only. Never expose MCP tools or execute a model's tool calls.
+
+    Args:
+        profile: Provider settings, including the model and endpoint when applicable.
+        data: Request fields to serialize for the model.
+        schema: Optional JSON schema constraining the model response.
+
+    Returns:
+        Trimmed assistant response from the selected HTTP endpoint.
+
+    Raises:
+        RuntimeError: The endpoint fails or returns an unusable response.
+    """
     name = profile["name"]
     native = name == "Ollama"
     url = (

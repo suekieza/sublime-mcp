@@ -34,9 +34,23 @@ def check():
         env["SUBLIME_GUI_TEST"] = "1"
 
         def run(*args):
+            """Execute a setup command in the isolated installation environment.
+
+            Args:
+                *args: Command arguments in execution order.
+
+            Raises:
+                subprocess.CalledProcessError: The installation check exits
+                    unsuccessfully.
+            """
             subprocess.run(args, env=env, cwd=repo, check=True)
 
         def setup(action):
+            """Run the requested installer action without interactive login.
+
+            Args:
+                action: Operation selected by the user.
+            """
             if os.name == "nt":
                 run(
                     "cmd.exe", "/d", "/c", "Install-Assistant.cmd", action, "--no-login"

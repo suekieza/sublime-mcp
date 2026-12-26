@@ -33,7 +33,11 @@ actions = ("install", "update", "repair", "diagnostics", "uninstall", "update-te
 
 
 def files():
-    """Generate application-relative package files for the current checkout."""
+    """Generate application-relative package files for the current checkout.
+
+    Returns:
+        Mapping of relative installation paths to file contents.
+    """
     result = {
         BRIDGE: (root / "plugins/sublime_text/SublimeCodexBridge.py").read_bytes()
     }
@@ -41,6 +45,13 @@ def files():
         prefix = app + "/Packages/StudioAssistant/"
 
         def write(name, value, folder=prefix):
+            """Serialize a settings or keymap resource into the installation manifest.
+
+            Args:
+                name: Filename for the generated resource.
+                value: JSON-compatible settings, commands or key bindings.
+                folder: Package directory relative to the application data directory.
+            """
             result[folder + name] = json.dumps(value, indent=2).encode()
 
         if app == text_app:
@@ -86,12 +97,27 @@ def files():
 
 
 def digest(data):
-    """Identify package content independently of Windows line endings."""
+    """Identify package content independently of Windows line endings.
+
+    Args:
+        data: File contents as bytes.
+
+    Returns:
+        Hexadecimal SHA-256 digest after normalizing Windows line endings.
+    """
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def installed(name, data):
-    """Compare the installed file with its generated contents."""
+    """Compare the installed file with its generated contents.
+
+    Args:
+        name: File path relative to the application data directory.
+        data: File contents as bytes.
+
+    Returns:
+        Whether the installed file matches the expected contents.
+    """
     path = base / name
     if not path.is_file():
         return False
@@ -100,7 +126,15 @@ def installed(name, data):
 
 
 def original_text_file(name, data):
-    """Recognize shipped versions that predate installation ownership tracking."""
+    """Recognize shipped versions that predate installation ownership tracking.
+
+    Args:
+        name: File path relative to the application data directory.
+        data: File contents as bytes.
+
+    Returns:
+        Whether the file matches a recognized earlier installation.
+    """
     prefix = text_app + "/Packages/StudioAssistant/"
     if name.endswith("/Default.sublime-commands"):
         previous = files()[name].replace(
@@ -126,7 +160,11 @@ def original_text_file(name, data):
 
 
 def load():
-    """Read the current user's installation record or initialize an empty one."""
+    """Read the current user's installation record or initialize an empty one.
+
+    Returns:
+        Saved installation metadata or an empty initial record.
+    """
     path = base / STATE_NAME
     if not path.exists():
         return {"files": {}, "mcp": False}
@@ -134,7 +172,11 @@ def load():
 
 
 def store(state):
-    """Atomically replace the installation record."""
+    """Atomically replace the installation record.
+
+    Args:
+        state: Installer metadata recording managed files and registration.
+    """
     path = base / STATE_NAME
     path.parent.mkdir(exist_ok=True, parents=True)
     tmp = path.with_suffix(".tmp")
@@ -143,7 +185,15 @@ def store(state):
 
 
 def install(text_only=False):
-    """Preflight file ownership before copying any plugins or key bindings."""
+    """Preflight file ownership before copying any plugins or key bindings.
+
+    Args:
+        text_only: Whether to update only the Sublime Text integration.
+
+    Raises:
+        RuntimeError: The Python environment is missing or an unmanaged file would be
+            overwritten.
+    """
     if not python.is_file():
         raise RuntimeError("Python environment is missing.")
     state = load()
@@ -183,7 +233,18 @@ def install(text_only=False):
 
 
 def command(*args, capture=False):
-    """Run a setup command from the checkout and raise on failure."""
+    """Run a setup command from the checkout and raise on failure.
+
+    Args:
+        *args: Command arguments in execution order.
+        capture: Whether to collect command output.
+
+    Returns:
+        Captured standard output, or None when capture is disabled.
+
+    Raises:
+        RuntimeError: The command exits unsuccessfully.
+    """
     p = subprocess.run(
         args,
         check=False,
@@ -201,7 +262,14 @@ def command(*args, capture=False):
 
 
 def codex():
-    """Resolve the CLI or report how to repair a missing installation."""
+    """Resolve the CLI or report how to repair a missing installation.
+
+    Returns:
+        Path to the available Codex command.
+
+    Raises:
+        RuntimeError: The Codex CLI cannot be located.
+    """
     exe = codex_path()
     if not exe:
         raise RuntimeError("Install Codex CLI with codex on PATH, then run Repair.")
@@ -209,13 +277,25 @@ def codex():
 
 
 def registration():
-    """Locate the sublime entry in the active Codex profile."""
+    """Locate the sublime entry in the active Codex profile.
+
+    Returns:
+        Existing Sublime MCP entry, or None if no entry matches.
+    """
     entries = json.loads(command(codex(), "mcp", "list", "--json", capture=True))
     return next((item for item in entries if item["name"] == "sublime"), None)
 
 
 def matches(item, folder):
-    """Check the transport and both executable paths against one checkout."""
+    """Check the transport and both executable paths against one checkout.
+
+    Args:
+        item: MCP registration returned by the Codex CLI.
+        folder: Directory containing the Assistant checkout.
+
+    Returns:
+        Whether the registration starts this checkout's server over standard I/O.
+    """
     transport = item.get("transport", {})
     return (
         transport.get("type") == "stdio"
@@ -225,7 +305,11 @@ def matches(item, folder):
 
 
 def register():
-    """Register this checkout while preserving unrelated server configurations."""
+    """Register this checkout while preserving unrelated server configurations.
+
+    Raises:
+        RuntimeError: Another installation owns the existing registration.
+    """
     item = registration()
     state = load()
     if item:
@@ -309,7 +393,11 @@ if sys.platform == 'win32':
 
 
 def environment(repair):
-    """Create or repair the private virtual environment using the base interpreter."""
+    """Create or repair the private virtual environment using the base interpreter.
+
+    Args:
+        repair: Whether to rebuild the Python environment.
+    """
     try:
         verify_env()
         if not repair:
@@ -329,10 +417,24 @@ def environment(repair):
 
 
 def diagnostics(login=True, use_codex=True):
-    """Report all failed setup checks together."""
+    """Report all failed setup checks together.
+
+    Args:
+        login: Whether to check the Codex login status.
+        use_codex: Whether to check the Codex executable and registration.
+
+    Raises:
+        RuntimeError: One or more required checks fail.
+    """
     errors = []
 
     def check(label, test):
+        """Run one diagnostic and collect any reported failure.
+
+        Args:
+            label: Name of the diagnostic shown in the setup report.
+            test: Callable that performs one diagnostic check.
+        """
         try:
             if test() is False:
                 raise RuntimeError("missing or different")
@@ -349,6 +451,11 @@ def diagnostics(login=True, use_codex=True):
         )
 
     def registered():
+        """Check whether the current checkout owns the MCP registration.
+
+        Returns:
+            Whether the registered server matches this checkout.
+        """
         item = registration()
         return bool(item and matches(item, root) and item.get("enabled", True))
 
