@@ -11,9 +11,9 @@ from typing import Callable, NamedTuple
 from sublime_mcp import providers, server
 from sublime_mcp.provider_ui import choose
 from sublime_mcp.assistant import ask, branch_report, pull, trace
-from sublime_mcp.dialogs import ToolDialog
+from sublime_mcp.merge_dialogs import ToolDialog
 from sublime_mcp.merge_tools import Repo
-from sublime_mcp.widgets import bg, control, ink, label, mint, muted, row, surface
+from sublime_mcp.merge_widgets import bg, control, ink, label, mint, muted, row, surface
 
 
 class LiveReport(NamedTuple):
@@ -361,9 +361,14 @@ class Companion:
 
     def open_manager(self):
         """Manage optional agents, privacy and model tests without changing Git state."""
-        from sublime_mcp.manager import show
+        from sublime_mcp import manager, manager_dashboard
 
         if not self.busy:
+            show = (
+                manager_dashboard.from_merge
+                if manager_dashboard.available()
+                else manager.show
+            )
             self.select_profile(show(self.win, self.provider))
 
     def choose_provider(self):

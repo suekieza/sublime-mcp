@@ -43,8 +43,10 @@ class PlatformTests(unittest.TestCase):
         # Keep Tk's interpreter and finalizers out of the threaded MCP test process.
         """Start a real Tk window and wait for the initial Git report."""
         if os.environ.get("SUBLIME_TK_CHILD") != "1":
+            # Discovery with -s tests omits the package prefix in the parent.
+            test_id = self.id() if __package__ else "tests." + self.id()
             subprocess.run(
-                [sys.executable, "-m", "unittest", self.id()],
+                [sys.executable, "-m", "unittest", test_id],
                 env=dict(os.environ, SUBLIME_TK_CHILD="1"),
                 check=True,
                 timeout=45,

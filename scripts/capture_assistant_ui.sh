@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-capture_dir="$PWD/ui-captures"
+capture_dir="$PWD/build/ui-captures"
 mkdir -p "$capture_dir"
 scratch="$RUNNER_TEMP/sublime-ui"
 export HOME="$scratch/profile"

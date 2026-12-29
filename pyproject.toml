@@ -6,7 +6,7 @@ requires-python = ">=3.11"
 [tool.black]
 line-length = 88
 target-version = ["py311"]
-extend-exclude = '(^|/)(build|wheelhouse|\.venv)/'
+extend-exclude = '(^|/)(build|wheelhouse|node_modules|\.venv)/'
 
 [tool.isort]
 profile = "black"

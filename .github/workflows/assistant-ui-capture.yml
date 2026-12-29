@@ -29,6 +29,6 @@ jobs:
         with:
           name: sublime-assistant-native-ui
           path: |
-            ui-captures/*.png
-            ui-captures/*.log
+            build/ui-captures/*.png
+            build/ui-captures/*.log
           retention-days: 7

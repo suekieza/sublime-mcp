@@ -5,11 +5,40 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import build_release
 from scripts import install_assistant as setup
 
 
 class RuntimeTests(unittest.TestCase):
     """Validate supported versions and offline compatibility before setup."""
+
+    def test_release_sources(self):
+        """Ship both UI entry points and their build inputs, never local installs."""
+        files = {
+            path.relative_to(setup.root).as_posix()
+            for path in build_release.source_files()
+        }
+        for name in (
+            "assistant_ui/host/companion.py",
+            "assistant_ui/host/docking.py",
+            "assistant_ui/host/window.py",
+            "assistant_ui/src/Assistant.tsx",
+            "assistant_ui/manager/Manager.tsx",
+            "assistant_ui/manager/feather.ico",
+            "sublime_mcp/manager_dashboard.py",
+            "assistant_ui/demo/Demo.tsx",
+            "assistant_ui/package-lock.json",
+            "assistant_ui/tests/assistant.test.mjs",
+            "docs/images/assistant-ui-concept.png",
+        ):
+            self.assertIn(name, files)
+        for path in files:
+            self.assertTrue((setup.root / path).is_file(), path)
+            self.assertFalse(
+                set(Path(path).parts)
+                & {"build", ".venv", "node_modules", "__pycache__"},
+                path,
+            )
 
     def test_supported_versions(self):
         """Allow the minimum and newer interpreters without an upper bound."""

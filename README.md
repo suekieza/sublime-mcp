@@ -9,43 +9,56 @@ branches, and resolve individual merge conflicts with a recoverable backup.
 **Early release.** Tested on Windows with Python 3.13, Git, Sublime Text 4
 and Sublime Merge. macOS and Linux setup is experimental.
 
-## Assistant workspace
+## Assistant Workspace
+
+On Windows, the [WebView2 companion](assistant_ui/README.md) opens beside Sublime
+Text without adding editor groups. Press **Ctrl+Alt+Space** to open it or
+attach the active selection. **Float** releases the window and **Dock** moves
+it back beside Sublime. Select **Edit** before using **Refactor**. Approve or
+skip each change. You can send another request before applying. Follow-ups
+use the approved version, while your editor still shows the original text.
+Click **Apply all approved** to apply the combined diff. Changes stay unsaved.
 
 ![Sublime MCP Assistant redesign concept with a conversation, provider and model,
 selection context, diff approvals and multiline composer](docs/images/assistant-ui-concept.png)
 
-*Design concept for the redesigned assistant, not an actual Sublime Text
-screenshot. The implementation uses native Sublime Text split views, minihtml
-controls and syntax-highlighted, selectable Markdown and Diff buffers.*
+*Design concept. The Windows companion uses a separate WebView2 window.
+The native fallback uses split views, minihtml controls and selectable Markdown
+and Diff buffers.*
 
-The assistant now opens in a wider right-hand workspace with theme-aware cards,
-clear provider and model selection, attachment line ranges, grouped quick
-actions, an explicit editing mode and a dedicated proposal-review state.
-The provider label describes the configured endpoint, not a connectivity
-test or a guarantee that requests stay offline.
+The provider label identifies the configured endpoint. Check the provider
+settings before sending code that needs to stay local.
 
 ## Assistant Manager
 
-Open **Assistant: Manager** from the Sublime Text Command Palette or click
-**Manager** in the Text or Merge assistant. **Configure** selects a destination.
-The diagnostic panel checks CLI versions, Codex sign-in, environment variable
-presence, Git, npm and Ollama. A present key still needs a successful API call
+Open **Assistant: Manager** from the Sublime Text Command Palette, choose
+**Settings → Open Assistant Manager** in the Windows companion, or click
+**Manager** in the native Text or Merge assistant. On Windows the
+[WebView2 dashboard](assistant_ui/README.md) opens in a separate window.
+Installations without the desktop build use the native manager.
+
+In **Providers**, choose a provider and model, then select **Save provider**.
+Close the window to return to your assistant. Testing a model leaves the
+saved provider unchanged. **Diagnostics** checks CLI versions, Codex sign-in,
+credential availability, Git, npm and Ollama. A present key still needs a successful API call
 to establish that it works.
 
 - **Check updates** queries the public npm registry for detected agent packages.
   Install, Update and Uninstall require npm and confirmation. They affect global
   npm packages. For standalone installations use the original installer to
   remove or upgrade the CLI.
-- **Test selected model** sends synthetic prompts through the selected route.
+- **Test Model** sends synthetic prompts through the selected route.
   This can incur API charges. **Test local model** checks the selected Ollama
   tag without changing the active profile. Checks cover chat, an exact JSON
   edit and a commit subject. The Ollama test also asks for a synthetic tool
   call without executing it. Compare up to three runs per model while the
   manager stays open. A passing sample does not guarantee every future result.
-- **Download Ollama model** asks for the tag and confirms the download. Refresh
-  diagnostics after it finishes. The status line reports layer progress.
+- **Download Model** asks for an Ollama tag and confirms the download. The
+  status line reports progress. The dashboard refreshes the list on completion.
+- **Logs** shows activity for this session. **Updates** shows the most recent
+  npm check. **Clear** clears the current report without changing the installation.
 
-### Privacy and permissions
+### Privacy And Permissions
 
 **Apply privacy** saves a shared preference for Text and Merge. **Cloud allowed**
 retains the existing explicit destination by default. A failed request never
@@ -58,8 +71,11 @@ enforce network isolation of another process.
 
 The built-in secret check blocks common token and private key patterns in
 outgoing context outside Local only mode. It can miss sensitive information
-or flag examples. Review attachments before sending. Credentials for direct
-services come from the environment. The manager never displays their values.
+or flag examples. Review attachments before sending. Environment variables take
+precedence for provider credentials. On Windows, **API Credentials → Set Key**
+saves a key for a built-in provider in Windows Credential Manager. Use **Edit Key**
+to replace or remove it. Compatible endpoints use only their own environment
+variable. Saved key values are never sent back to the dashboard.
 
 | Mode | What the assistant can do |
 | --- | --- |
@@ -265,17 +281,21 @@ back manually if needed. Backups persist until you remove them. List refs with
 
 | Location | Purpose |
 | --- | --- |
-| `sublime_mcp/` | MCP server, workspace tools, Merge companion and Git operations |
+| [`assistant_ui/`](assistant_ui/README.md) | React assistant, Windows host, offline demo and browser tests |
 | `plugins/sublime_text/` | Sublime Text bridge and chat plugin copied during setup |
-| `scripts/` | Installer and release builder |
-| `tests/` | Automated tests and optional live integration checks |
-| `build/` | Generated archives and logs, excluded from Git |
+| `sublime_mcp/` | MCP server, read-only review server, providers, workspace tools and Merge modules |
+| `scripts/` | Installer, packaging, native UI capture and integration checks |
+| `tests/` | Python tests for the backend, plugins, installer and desktop integration |
+| `docs/images/` | Design reference used in this guide |
+| `build/` | Generated UI pages, captures, archives and logs, excluded from Git |
 
 Keep `assistant.py` and `server.py` at the root. Installed commands refer
 to these launchers by absolute path. The implementation lives in the
 Python package. The installer generates Merge commands and shortcuts.
 
-Run `python scripts/build_release.py` for a source ZIP. To include offline
+Run `python scripts/build_release.py` for a source ZIP. The archives include
+the UI sources and lockfile. Follow the [desktop setup](assistant_ui/README.md)
+to build the optional Windows companion after extraction. To include offline
 dependencies, prepare the Windows x64 wheels as described above and run
 `python scripts/build_release.py --wheelhouse wheelhouse`.
 
@@ -305,7 +325,7 @@ For manual installations only, remove the registration with
 
 Keep the installed checkout and virtual environment in place.
 Use Ctrl+Alt+Space or search for Assistant in the command palette.
-In Text, the Assistant opens beside your code with a separate multiline
+With the native fallback in Text, the Assistant opens beside your code with a separate multiline
 composer. The right-hand workspace starts at 40% of the editor width and can
 be resized. The controls adapt to the active color scheme. Enter inserts a line. Send with Ctrl+Enter (also Cmd+Enter on
 macOS) or click Send. Select code and press Ctrl+Alt+Space from the editor
@@ -334,8 +354,23 @@ from the repository root. Use `.\Install-Assistant.cmd update-text` on Windows o
 
 ### Reviewing proposed edits
 
+Each approval stays in memory until you apply or discard the changes. After
+reviewing all proposed changes in a request, type another instruction and
+press **Ctrl+Enter** to build on the approved text. Each new diff shows what
+the latest request would change. The combined diff compares all approved
+changes with the original. Skipping a new change keeps earlier approvals.
+
+Follow-ups keep the original edit scope until you attach something else.
+In the desktop companion, switch tabs or select another passage in Sublime
+and click the **paperclip** (or press **Ctrl+Alt+Space** in Sublime). You can
+do this while earlier edits still need review. Click a filename marked
+**Pending** to return to its diff. Finish all reviews, then click **Apply all
+approved** once. You can undo the edits in each tab separately.
+Finish the review before switching providers. **Discard all** drops the
+entire set. Closing the assistant also clears unapplied approvals.
+
 The panel starts in **Read-only**. Click **Edit with approval** to change
-mode for the attached source. Selecting a new attachment resets the mode.
+mode for the attached source. Attaching a source outside a review resets the mode.
 In edit mode, type a request and click **Propose edits**, or use Refactor.
 Explain and Review still answer without proposing edits.
 
@@ -359,7 +394,7 @@ unavailable or oversized inputs (over 250,000 characters) are skipped or
 reported as failures. **Stop** cancels generation without applying changes.
 
 1. Read each file diff and choose **Approve file** or **Skip file**.
-2. Review the combined diff and confirm **Apply all approved**.
+2. Review the combined diff and click **Apply all approved**.
 3. Check the outcome report. Each approved file opens in Sublime. Stale
    buffers are rejected individually. Use Undo per file and save when ready.
 
@@ -372,7 +407,8 @@ selections. **Selection** requires exactly one nonempty region.
 1. Inspect the proposed-edit summary and each syntax-highlighted diff.
    The review controls show the current change number and approved/skipped
    totals. Choose **Approve** or **Skip**. Neither changes the buffer.
-2. Check the combined diff and choose **Apply approved**. Confirm the target file.
+2. Check the target file and combined diff, then click **Apply approved**
+   (or **Apply all approved** for multiple approvals in the companion).
 3. Use Undo in the source tab to reverse the batch. Save normally when ready.
 
 **Discard all** cancels the preview. Any intervening edit, rename or closed

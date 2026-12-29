@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from sublime_mcp import agents, assistant, manager, privacy, providers
+from sublime_mcp import agents, assistant, credentials, manager, privacy, providers
+from sublime_mcp.manager_dashboard import Dashboard
 from tests.test_text_chat import plugin
 
 
@@ -22,6 +23,120 @@ class ManagerTests(unittest.TestCase):
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.root = Path(folder).resolve()
         self.enterContext(patch.object(privacy, "POLICY", self.root / "policy.json"))
+        self.enterContext(
+            patch.object(providers, "CONFIG", self.root / "provider.json")
+        )
+
+    def test_dashboard_provider_and_local_test(self):
+        """Test a local model without changing the saved provider or sending secrets."""
+        api = Dashboard({"name": "Codex", "key": "discard-me"})
+        with patch.object(credentials, "read", return_value=""):
+            self.assertEqual(api.initial()["profile"], {"name": "Codex"})
+        target = {"name": "Ollama", "model": "sample:1b"}
+        with patch.object(manager, "capabilities", return_value="Passed") as test:
+            self.assertEqual(
+                api.perform("test", {"profile": target}), {"text": "Passed"}
+            )
+            self.assertEqual(test.call_args.args[0], target)
+        self.assertFalse(providers.CONFIG.exists())
+        self.assertIn("error", api.perform("save", {"profile": {"name": "Unknown"}}))
+        self.assertEqual(api.perform("save", {"profile": target})["profile"], target)
+        self.assertEqual(providers.load(), target)
+
+    def test_dashboard_sensitive_operations(self):
+        """Require a confirmed package or download action and enforce local-only mode."""
+        api = Dashboard({"name": "Codex"})
+        install = {"name": "Codex", "operation": "install"}
+        with (
+            patch.object(agents, "maintain", return_value="Done") as maintain,
+            patch.object(manager, "pull") as pull,
+            patch.object(httpx, "get") as get,
+        ):
+            self.assertIn("error", api.perform("maintain", install))
+            self.assertIn("error", api.perform("download", {"model": "sample"}))
+            maintain.assert_not_called()
+            install["confirmed"] = True
+            self.assertEqual(api.perform("maintain", install), {"text": "Done"})
+            self.assertIn("error", api.perform("maintain", dict(install, name="Other")))
+            api.perform("privacy", {"mode": "Local only"})
+            for action in ("updates", "maintain", "download"):
+                self.assertIn("error", api.perform(action, install))
+            maintain.assert_called_once_with("Codex", "install")
+            pull.assert_not_called()
+            get.assert_not_called()
+
+    def test_windows_key_encoding(self):
+        """pywin32 accepts text on write and returns wide-character bytes on read."""
+        key = "synthetic-value"
+        with patch.object(credentials, "win32cred", Mock()) as store:
+            credentials.update("OpenAI", key)
+            record = store.CredWrite.call_args.args[0]
+            self.assertEqual(record["CredentialBlob"], key)
+            store.CredRead.return_value = {"CredentialBlob": key.encode("utf-16-le")}
+            self.assertEqual(credentials.read("OpenAI"), key)
+            credentials.update("OpenAI", None)
+            store.CredDelete.assert_called_once_with(
+                record["TargetName"], store.CRED_TYPE_GENERIC
+            )
+
+    def test_dashboard_key_sources(self):
+        """Only the intended built-in API can use an assistant-managed credential."""
+        api = Dashboard({"name": "Codex"})
+        with (
+            patch.dict(
+                os.environ, {"OPENAI_API_KEY": "", "SUBLIME_ASSISTANT_API_KEY": ""}
+            ),
+            patch.object(credentials, "read", return_value="sample-value") as read,
+            patch.object(credentials, "update") as save,
+        ):
+            state = api.initial()
+            self.assertNotIn("sample-value", json.dumps(state))
+            self.assertEqual(state["credentials"]["OpenAI"]["source"], "Windows")
+            self.assertEqual(
+                providers.headers({"name": "OpenAI"})["Authorization"],
+                "Bearer sample-value",
+            )
+            read.reset_mock()
+            with self.assertRaises(ValueError):
+                providers.headers({"name": "Compatible", "auth": True})
+            read.assert_not_called()
+            self.assertIn(
+                "error",
+                api.perform("credential", {"name": "Compatible", "key": "sample"}),
+            )
+            api.perform("credential", {"name": "OpenAI", "key": "sample"})
+            save.assert_called_once_with("OpenAI", "sample")
+            api.perform("credential", {"name": "OpenAI", "remove": True})
+            save.assert_called_with("OpenAI", None)
+            os.environ["OPENAI_API_KEY"] = "from-env"
+            self.assertIn(
+                "error", api.perform("credential", {"name": "OpenAI", "key": "other"})
+            )
+            self.assertEqual(
+                providers.headers({"name": "OpenAI"})["Authorization"],
+                "Bearer from-env",
+            )
+            self.assertFalse(providers.CONFIG.exists())
+
+    def test_dashboard_diagnostics(self):
+        """Use one local model list for the report and selectors, with no npm calls."""
+        response = Mock()
+        response.json.return_value = {
+            "models": [{"name": "test:1b", "size": 1500000000}]
+        }
+        with (
+            patch.object(agents, "version", return_value="Not installed"),
+            patch.object(agents, "executable", return_value=None),
+            patch.object(credentials, "read", return_value="private-value"),
+            patch.object(httpx, "get", return_value=response) as get,
+        ):
+            report = Dashboard({"name": "Codex"}).perform("diagnostics", {})
+            get.assert_called_once_with(
+                providers.OLLAMA + "/api/tags", trust_env=False, timeout=3
+            )
+            self.assertEqual(report["models"], {"test:1b": "1.50 GB"})
+            self.assertIn("test:1b", report["text"])
+            self.assertNotIn("private-value", json.dumps(report))
 
     def test_blocked_routes(self):
         """Reject cloud inference, redirects to remote models and suspicious prompts."""

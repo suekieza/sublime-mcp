@@ -1,10 +1,12 @@
-"""Native Sublime Text chat groups. AI calls run in a separate process."""
+"""Sublime Text assistant with a Windows companion and a native chat fallback."""
 
+import copy
 import difflib
 import hashlib
 import html
 import json
 import os
+import queue
 import re
 import signal
 import subprocess
@@ -12,6 +14,8 @@ import tempfile
 import threading
 import time
 import uuid
+import webbrowser
+from collections import namedtuple
 from urllib.parse import urlsplit
 
 import sublime  # pylint: disable=import-error  # supplied by Sublime Text
@@ -19,6 +23,8 @@ import sublime_plugin  # pylint: disable=import-error  # supplied by Sublime Tex
 
 panes = {}
 sessions = {}
+DESKTOP_HOST = os.path.join("assistant_ui", "host", "companion.py")
+DESKTOP_PAGE = os.path.join("build", "assistant_ui", "assistant.html")
 actions = {
     "Explain": "Explain how this code works and call out any surprising behavior.",
     "Review": "Review this code for bugs and edge cases. "
@@ -398,8 +404,7 @@ body { padding: 0.25rem 0 0.45rem; color: var(--foreground);
 .studio-actions { line-height: 2.15rem; padding: 0; }
 .studio-clearance { font-size: 0.8rem; line-height: 0.85rem; }
 .studio-slot { white-space: nowrap; }
-.studio-choice { color: color(#ff9e29 min-contrast(var(--background) 4.5));
-    padding: 0.2rem 0.45rem; }
+.studio-field { white-space: nowrap; }
 .studio-title { font-size: 1.05rem; font-weight: bold; }
 .studio-muted { font-size: 0.88rem;
     color: color(var(--background) blend(var(--foreground) 25%)); }
@@ -409,12 +414,17 @@ body { padding: 0.25rem 0 0.45rem; color: var(--foreground);
     background-color: color(var(--foreground) blend(var(--background) 10%));
     border: 1px solid color(var(--foreground) blend(var(--background) 22%)); }
 .studio-primary { background-color: #ff9e29; color: #202124; font-weight: bold; }
-.studio-selected { border-color: #ff9e29; font-weight: bold; }
+.studio-selected { border-color: #ff9e29;
+    color: color(#ff9e29 min-contrast(var(--background) 4.5)); }
+.studio-toggle { border-radius: 0.85rem; padding: 0.14rem 0.45rem; }
 .studio-approve { background-color: #285c3a; color: #ffffff; font-weight: bold; }
 .studio-route { padding: 0.28rem 0; color: var(--foreground); font-weight: bold; }
 .studio-accent { color: color(#ff9e29 min-contrast(var(--background) 4.5)); }
 </style>
 """
+
+
+BUTTON_GAP = "&nbsp;&nbsp; "
 
 
 def ui_button(action, label, style=""):
@@ -428,9 +438,26 @@ def ui_button(action, label, style=""):
     Returns:
         Escaped minihtml link with space for the next control.
     """
-    return (
-        '<span class="studio-slot"><a class="studio-btn {}" href="{}">{}</a></span>&nbsp;&nbsp; '
-    ).format(style, action, html.escape(label))
+    # Reserve actual text width between links. Nested inline-blocks and
+    # margins left adjacent hit areas touching in Sublime on Windows.
+    link = '<span class="studio-slot"><a class="studio-btn {}" href="{}">{}</a></span>'
+    return link.format(style, html.escape(action), html.escape(label)) + BUTTON_GAP
+
+
+def ui_toggle(action, label, enabled):
+    """Render a toggle with matching filled and hollow circles.
+
+    Args:
+        action: Action to dispatch when clicked.
+        label: Visible text beside the indicator.
+        enabled: Whether this option is currently on.
+
+    Returns:
+        A minihtml link with a stable label in both states.
+    """
+    marker = "●" if enabled else "○"
+    style = "studio-toggle studio-selected" if enabled else "studio-toggle"
+    return ui_button(action, marker + "\u00a0" + label, style)
 
 
 def ui_row(content, buttons=False):
@@ -444,6 +471,8 @@ def ui_row(content, buttons=False):
         Minihtml row with extra clearance for button borders when needed.
     """
     if buttons or 'class="studio-slot"' in content:
+        if content.endswith(BUTTON_GAP):
+            content = content[: -len(BUTTON_GAP)]
         # Minihtml adds extra line height above the baseline. A real line
         # below the links keeps their borders clear of the next block.
         return (
@@ -517,7 +546,7 @@ def chat_header(proposal):
             proposal.index + 1, len(proposal.changes)
         )
         if proposal.pending()
-        else "Final diff · {} approved".format(len(proposal.accepted))
+        else "Combined diff · {} approved".format(proposal.approved_count)
     )
     if isinstance(proposal, Batch) and proposal.pending():
         label = "File {} of {}".format(proposal.index + 1, len(proposal.changes))
@@ -535,7 +564,7 @@ def chat_header(proposal):
         )
         + ui_row(html.escape(summary))
         + '<div class="studio-muted">Review the diff below. '
-        "Nothing is applied until you confirm the final batch.</div>"
+        "Apply writes approved changes to unsaved buffers.</div>"
     )
 
 
@@ -578,12 +607,18 @@ def chat_toolbar(profile, title, locked, history, number=1):
         """
         return html.escape(label) if locked else ui_button(key, label, style)
 
+    def field(label, action, value):
+        """Keep each destination label with its selector when the row wraps."""
+        return '<span class="studio-field">{}&nbsp;&nbsp;{}</span> '.format(
+            label, button(action, value + " ▾").rstrip()
+        )
+
     model = profile.get("model") or (
         "CLI default" if profile["name"] in CLI_AGENTS else "Choose"
     )
     return ui_card(
         ui_row(
-            '<span class="studio-title"><span class="studio-accent">◆</span> Assistant </span>  '
+            '<span class="studio-title"><span class="studio-accent">◆</span> Assistant</span>&nbsp;&nbsp; '
             + (
                 ""
                 if locked
@@ -593,11 +628,12 @@ def chat_toolbar(profile, title, locked, history, number=1):
             )
         )
         + ui_row(
-            ("Agent&nbsp; " if profile["name"] in CLI_AGENTS else "Provider&nbsp; ")
-            + button("Provider", profile["name"] + " ▾")
-            + " Model&nbsp; "
-            + button("Model", model + " ▾"),
-            True,
+            field(
+                "Agent" if profile["name"] in CLI_AGENTS else "Provider",
+                "Provider",
+                profile["name"],
+            )
+            + field("Model", "Model", model)
         )
         + '<div class="studio-route">'
         + html.escape(provider_route(profile))
@@ -606,6 +642,7 @@ def chat_toolbar(profile, title, locked, history, number=1):
             button(
                 "Chat", "Chat {}".format(number), "" if history else "studio-selected"
             )
+            + (" · " if locked else "")
             + button("History", "History", "studio-selected" if history else "")
             + (
                 ""
@@ -618,14 +655,22 @@ def chat_toolbar(profile, title, locked, history, number=1):
     )
 
 
-def composer_controls(profile, title, state, edit_mode, proposal):
+MODES = {
+    "Read": "Read-only",
+    "Plan": "Plan",
+    "Mode": "Edit with approval",
+    "Agent": "Agent",
+}
+
+
+def composer_controls(profile, title, state, mode, proposal):
     """Render only the actions available in the current state.
 
     Args:
         profile: Provider settings, including the model and endpoint when applicable.
         title: Source filename and selection description.
         state: Conversation flags controlling request and picker availability.
-        edit_mode: Whether the user has enabled edits with approval.
+        mode: The single active mode action in MODES.
         proposal: Pending edit review, or None for ordinary chat.
 
     Returns:
@@ -638,6 +683,15 @@ def composer_controls(profile, title, state, edit_mode, proposal):
         )
     )
     attachment = ui_row(html.escape(title or "Untitled"))
+    if busy:
+        return ui_card(
+            ui_row(
+                html.escape(state.get("progress", "Waiting for reply…"))
+                + " "
+                + ui_button("Stop", "Stop")
+                + ui_button("Close", "Close")
+            )
+        )
     if isinstance(proposal, Batch):
         if proposal.applying:
             return ui_card("Applying approved files…")
@@ -658,8 +712,8 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             ui_row(
                 "{} files checked · {} approved · {} skipped".format(
                     len(proposal.names),
-                    len(proposal.accepted),
-                    proposal.index - len(proposal.accepted),
+                    proposal.approved_count,
+                    sum(row.startswith("Skipped: ") for row in proposal.results),
                 )
             )
             + ui_row(
@@ -670,7 +724,7 @@ def composer_controls(profile, title, state, edit_mode, proposal):
         )
     if proposal:
         count = "{} approved · {} skipped".format(
-            len(proposal.accepted), proposal.index - len(proposal.accepted)
+            proposal.approved_count, proposal.index - len(proposal.accepted)
         )
         if proposal.pending():
             decision = ui_button("Approve", "✓ Approve", "studio-approve") + ui_button(
@@ -679,7 +733,7 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             hint = "Approve or skip this change; your source is untouched."
         else:
             decision = ui_button("Apply", "Apply approved", "studio-primary")
-            hint = "Review the combined diff before applying."
+            hint = "Send another edit request or apply the approved changes together."
         return ui_card(
             destination
             + attachment
@@ -693,29 +747,21 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             + '<div class="studio-muted">{}</div>'.format(hint)
         )
 
-    if busy or choosing:
-        return ui_card(
-            ui_row(
-                (
-                    html.escape(state.get("progress", "Waiting for reply…"))
-                    + " "
-                    + ui_button("Stop", "Stop")
-                    if busy
-                    else "Saving settings… "
-                )
-                + ui_button("Close", "Close")
-            )
+    if choosing:
+        return ui_card(ui_row("Saving settings… " + ui_button("Close", "Close")))
+    toggles = "".join(
+        ui_toggle(action, label, action == mode) for action, label in MODES.items()
+    )
+    detail = ""
+    if mode == "Mode":
+        detail = ui_row(
+            ui_button("Scope", "Scope · " + state.get("scope", "Auto") + " ↻")
         )
-    read = (
-        ui_button("Mode", "○  Read-only")
-        if edit_mode
-        else '<span class="studio-slot"><span class="studio-choice">◉  Read-only</span></span>   '
-    )
-    edit = (
-        '<span class="studio-slot"><span class="studio-choice">◉  Edit with approval</span></span>'
-        if edit_mode
-        else ui_button("Mode", "○  Edit with approval")
-    )
+    elif mode == "Agent":
+        detail = ui_row(
+            '<span class="studio-muted">Attach read-only context: '
+            "@git:status · @git:diff · @git:staged · @git:branches</span>"
+        )
     return ui_card(
         ui_row(
             "".join(
@@ -724,27 +770,8 @@ def composer_controls(profile, title, state, edit_mode, proposal):
             ),
             True,
         )
-        + ui_row(
-            "Mode   "
-            + (
-                ui_button("Read", "Read-only")
-                if state.get("planning") or state.get("agent_mode")
-                else read
-            )
-            + ui_button(
-                "Plan", "Plan", "studio-selected" if state.get("planning") else ""
-            )
-            + edit
-            + ui_button(
-                "Agent", "Agent", "studio-selected" if state.get("agent_mode") else ""
-            ),
-            True,
-        )
-        + (
-            ui_row(ui_button("Scope", "Scope · " + state.get("scope", "Auto") + " ↻"))
-            if edit_mode
-            else ""
-        )
+        + ui_row("Mode&nbsp;&nbsp; " + toggles)
+        + detail
     )
 
 
@@ -760,7 +787,7 @@ def send_controls(edit_mode):
     label = "Propose edits" if edit_mode else "Send ↗"
     return ui_card(
         ui_row(
-            '<span class="studio-muted">Ctrl+Enter to send</span> '
+            '<span class="studio-muted">Ctrl+Enter to send</span>&nbsp;&nbsp; '
             + ui_button("Send", label, "studio-primary")
         )
     )
@@ -1173,7 +1200,7 @@ def referenced_text(window, repo, question):
 class FileEdit:
     """Bind one provider response to a locally chosen file and source snapshot."""
 
-    def __init__(self, name, before, revision, response):
+    def __init__(self, name, before, revision, response, previous=None):
         """Validate replacements against the exact text sent for this file.
 
         Args:
@@ -1181,33 +1208,50 @@ class FileEdit:
             before: Full text, including unsaved edits if open.
             revision: Open buffer identity and revision, or None for disk input.
             response: Structured provider response for this file.
+            previous: Earlier approvals for the same original file, if any.
         """
         self.name, self.before, self.revision = name, before, revision
-        self.summary, self.edits = parse_edits(before, response)
+        self.prior = previous.prior + (previous.edits,) if previous else ()
+        self.base = previous.after if previous else before
+        self.summary, self.edits = parse_edits(self.base, response)
+        self.after = edited(self.base, self.edits)
 
-    def preview(self):
-        """Return the complete unified diff for this file."""
-        return preview_diff(self.before, edited(self.before, self.edits), self.name)
+    def preview(self, combined=False):
+        """Show only this turn while reviewing, then the full result."""
+        return preview_diff(
+            self.before if combined else self.base, self.after, self.name
+        )
 
 
 class Batch:
     """Collect file decisions independently of single-view edit authorization."""
 
-    def __init__(self, repo, names):
+    def __init__(self, repo, names, scope="Repository", previous=None):
         """Initialize the review queue and outcome log.
 
         Args:
             repo: Root of the attached checkout.
             names: Tracked paths included in the confirmed request.
+            scope: Folder or repository scope to retain across follow-ups.
+            previous: Completed review to build on without mutating it.
         """
         self.repo = repo
         self.names = names
+        self.scope = scope
         self.changes = []
-        self.accepted = []
+        self.accepted = list(previous.accepted) if previous else []
         self.index = 0
         self.results = []
         self.applying = False
         self.overview = False
+
+    @property
+    def approved_count(self):
+        """Count all approved file decisions, including earlier requests."""
+        return sum(
+            item.approved_count if isinstance(item, Proposal) else len(item.prior) + 1
+            for item in self.accepted
+        )
 
     def pending(self):
         """Return whether a file still needs a decision."""
@@ -1229,7 +1273,14 @@ class Batch:
         """Return one file diff during review or all accepted diffs before apply."""
         if self.pending():
             return self.changes[self.index].preview()
-        return "\n".join(item.preview() for item in self.accepted)
+        return "\n".join(
+            (
+                item.preview()
+                if isinstance(item, Proposal)
+                else item.preview(combined=True)
+            )
+            for item in self.accepted
+        )
 
     def choose(self, approve):
         """Record one file decision.
@@ -1239,6 +1290,7 @@ class Batch:
         """
         item = self.changes[self.index]
         if approve:
+            self.accepted = [old for old in self.accepted if old.name != item.name]
             self.accepted.append(item)
         else:
             self.results.append("Skipped: " + item.name)
@@ -1271,6 +1323,7 @@ def run_batch(batch, snapshots, payload, root, job, progress):
         job: Cancellation and subprocess state.
         progress: Callback receiving the current filename and position.
     """
+    approved = {item.name: item for item in batch.accepted}
     for index, name in enumerate(batch.names, 1):
         if job.cancelled.is_set():
             return
@@ -1292,10 +1345,16 @@ def run_batch(batch, snapshots, payload, root, job, progress):
                     "Skipped: {} (unavailable, binary or oversized)".format(name)
                 )
                 continue
+            previous = approved.get(name)
+            if previous and (
+                before != previous.before
+                or (previous.revision is not None and revision != previous.revision)
+            ):
+                raise ValueError("File changed since the earlier approval.")
             fields = dict(
                 payload,
                 context=name,
-                buffer_text=before,
+                buffer_text=previous.after if previous else before,
                 propose=True,
                 question=payload["question"]
                 + "\nThis is one file in a multi-file task. "
@@ -1303,7 +1362,7 @@ def run_batch(batch, snapshots, payload, root, job, progress):
                 "Other files are processed separately.",
             )
             response = request(root, fields, job)
-            item = FileEdit(name, before, revision, response)
+            item = FileEdit(name, before, revision, response, previous)
             if item.edits:
                 batch.changes.append(item)
             else:
@@ -1312,6 +1371,23 @@ def run_batch(batch, snapshots, payload, root, job, progress):
                 )
         except Exception as exc:
             batch.results.append("Failed: {} — {}".format(name, str(exc)[:240]))
+
+
+def map_region(start, end, changes):
+    """Map a live selection through one round of approved replacements."""
+    left, right = start, end
+    for a, b, text in changes:
+        delta = len(text) - (b - a)
+        if b <= start and a < start:
+            left += delta
+            right += delta
+        elif start <= a and b <= end:
+            right += delta
+        elif a < end:
+            raise ValueError(
+                "This selection cuts through an approved edit. Select the whole edit or another range."
+            )
+    return left, right
 
 
 class Proposal:
@@ -1343,6 +1419,8 @@ class Proposal:
         self.file = view.file_name()
         self.revision = view.change_count()
         self.before = contents(view)
+        self.base = self.before
+        self.prior = ()
         self.offset = selections[0].begin() if selections else 0
         self.scope = view.substr(selections[0]) if selections else self.before
         self.name = self.file or "Untitled"
@@ -1355,7 +1433,53 @@ class Proposal:
         self.accepted = []
         self.changes = []
         self.applied = False
-        self.summary = ""
+        self.summaries = []
+        self.retargeted = False
+
+    @property
+    def summary(self):
+        """Keep each pending diff paired with its original request."""
+        return self.summaries[self.index] if self.pending() and self.summaries else ""
+
+    @property
+    def approved_count(self):
+        """Count only accepted replacements from this and earlier requests."""
+        return sum(map(len, self.prior)) + len(self.accepted)
+
+    def followup(self):
+        """Start a new review from the approved text, retaining the live snapshot."""
+        proposal = copy.copy(self)
+        proposal.base = edited(self.base, self.accepted)
+        proposal.offset, end = map_region(
+            self.offset, self.offset + len(self.scope), self.accepted
+        )
+        proposal.scope = proposal.base[proposal.offset : end]
+        if self.accepted:
+            proposal.prior = self.prior + (tuple(self.accepted),)
+        proposal.index = 0
+        proposal.changes = [
+            map_region(a, b, self.accepted) + (text,)
+            for a, b, text in self.changes[self.index :]
+        ]
+        proposal.summaries = self.summaries[self.index :]
+        proposal.accepted = []
+        return proposal
+
+    def retarget(self, original):
+        """Pin a newly attached live selection to the existing approved version."""
+        start, end = self.offset, self.offset + len(self.scope)
+        for changes in original.prior + (original.accepted,):
+            start, end = map_region(start, end, changes)
+        staged = original.followup()
+        self.prior, self.base = staged.prior, staged.base
+        self.offset, self.scope = start, staged.base[start:end]
+        self.changes, self.summaries = staged.changes, staged.summaries
+        # Pending edits outside this range can be reviewed after the new request.
+        if any((a < end and start < b) or a == b == start for a, b, _ in self.changes):
+            raise ValueError(
+                "Approve or skip overlapping edits first, or attach a different selection."
+            )
+        self.retargeted = True
 
     def valid(self, window):
         """Verify that the reviewed source still matches the live editor buffer.
@@ -1388,11 +1512,12 @@ class Proposal:
         Raises:
             ValueError: The proposed replacements do not match the captured source.
         """
-        self.summary, matches = parse_edits(self.scope, answer)
-        self.changes = [
-            (a + self.offset, b + self.offset, text) for a, b, text in matches
-        ]
-        return self.summary
+        summary, matches = parse_edits(self.scope, answer)
+        incoming = [(a + self.offset, b + self.offset, text) for a, b, text in matches]
+        self.changes = incoming + self.changes
+        self.summaries = [summary] * len(incoming) + self.summaries
+        self.retargeted = False
+        return summary
 
     def pending(self):
         """Return whether another decision is needed before the final preview.
@@ -1410,7 +1535,9 @@ class Proposal:
         """
         shown = [self.changes[self.index]] if self.pending() else self.accepted
         return preview_diff(
-            self.before, edited(self.before, shown), os.path.basename(self.name)
+            self.base if self.pending() else self.before,
+            edited(self.base, shown),
+            os.path.basename(self.name),
         )
 
     def choose(self, approve):
@@ -1421,6 +1548,7 @@ class Proposal:
         """
         if approve:
             self.accepted.append(self.changes[self.index])
+            self.accepted.sort()
         self.index += 1
 
 
@@ -1447,12 +1575,14 @@ class StudioApplyApprovedCommand(sublime_plugin.TextCommand):
             or proposal.view != self.view
             or not pane.edit_mode
             or proposal.pending()
-            or not proposal.accepted
+            or not proposal.approved_count
             or not proposal.valid(window)
         ):
             return
-        for start, end, text in reversed(proposal.accepted):
-            self.view.replace(edit, sublime.Region(start, end), text)
+        # Each turn uses offsets in the result of the preceding turn.
+        for changes in proposal.prior + (proposal.accepted,):
+            for start, end, text in reversed(changes):
+                self.view.replace(edit, sublime.Region(start, end), text)
         proposal.applied = True
 
 
@@ -1468,8 +1598,7 @@ class Chat:
         """
         self.window = window
         self.source = source
-        self.original = window.layout()
-        self.layout = split_layout(self.original)
+        self.original = self.layout = None
         self.session = None
         self.views = []
         self.toolbar = self.log = self.prompt = self.controls = self.header = None
@@ -1481,12 +1610,37 @@ class Chat:
         self.history = False
         self.resume_options = []
         self.scope = "Auto"
-        self.edit_mode = False
-        self.planning = False
+        self.mode = "Read"
         self.plan = None
-        self.agent_mode = False
         self.proposal = None
         self.authorized = None
+
+    @property
+    def edit_mode(self):
+        """Whether the user selected edit with approval."""
+        return self.mode == "Mode"
+
+    def can_follow_up(self):
+        """Keep the current source and provider pinned until Apply or Discard."""
+        proposal = self.proposal
+        return bool(
+            self.edit_mode
+            and proposal
+            and not proposal.pending()
+            and proposal.approved_count
+            and not getattr(proposal, "applying", False)
+            and not self.session["busy"]
+        )
+
+    @property
+    def planning(self):
+        """Whether the next request should produce a plan."""
+        return self.mode == "Plan"
+
+    @property
+    def agent_mode(self):
+        """Whether to offer confirmed Git context."""
+        return self.mode == "Agent"
 
     def create(self, name):
         """Allocate a scratch buffer in the next assistant group.
@@ -1524,6 +1678,8 @@ class Chat:
 
     def open(self):
         """Keep the toolbar visible while the conversation scrolls."""
+        self.original = self.window.layout()
+        self.layout = split_layout(self.original)
         self.window.set_layout(self.layout)
         self.toolbar = self.create("Assistant")
         self.toolbar.set_read_only(True)
@@ -1535,11 +1691,30 @@ class Chat:
         self.log.set_syntax_file("Packages/Markdown/Markdown.sublime-syntax")
         self.prompt = self.create("Ask Assistant")
         self.prompt.settings().set("studio_composer", True)
+        self.prompt.settings().set("spell_check", True)
         self.prompt.settings().set("highlight_line", True)
         self.prompt.settings().set("line_padding_bottom", 5)
         self.controls = sublime.PhantomSet(self.prompt, "studio_controls")
         self.footer = sublime.PhantomSet(self.prompt, "studio_send")
         self.attach(self.source)
+
+    def draft(self):
+        """Read the current composer, excluding native controls."""
+        return composer_text(self.prompt)
+
+    def set_draft(self, text):
+        """Replace the current composer contents."""
+        replace(self.prompt, "\n" + text)
+
+    def restore_draft(self, text):
+        """Move the native caret to the end of a restored draft."""
+        self.set_draft(text)
+        self.prompt.sel().clear()
+        self.prompt.sel().add(sublime.Region(self.prompt.size()))
+
+    def focus_prompt(self):
+        """Return keyboard focus to the native composer."""
+        self.window.focus_view(self.prompt)
 
     def attach(self, source):
         """Select the session for the source and restore its unsent draft.
@@ -1557,10 +1732,8 @@ class Chat:
             )
             return
         self.scope = "Auto"
-        self.edit_mode = False
-        self.planning = False
+        self.mode = "Read"
         self.plan = None
-        self.agent_mode = False
         self.history = False
         self.source = source
         self.repo, self.title, self.context = source_context(self.window, source)
@@ -1595,14 +1768,12 @@ class Chat:
         if current is not self.session:
             if self.session is not None:
                 self.session["draft"] = (
-                    self.menu["draft"] if self.menu else composer_text(self.prompt)
+                    self.menu["draft"] if self.menu else self.draft()
                 )
             self.session = current
-            replace(self.prompt, "\n" + current["draft"])
-            self.prompt.sel().clear()
-            self.prompt.sel().add(sublime.Region(self.prompt.size()))
+            self.restore_draft(current["draft"])
         self.render()
-        self.window.focus_view(self.prompt)
+        self.focus_prompt()
 
     def render(self):
         """Display the current transcript or diff with context-sensitive controls."""
@@ -1707,13 +1878,8 @@ class Chat:
         markup = composer_controls(
             profile,
             self.title,
-            dict(
-                self.session,
-                scope=self.scope,
-                planning=self.planning,
-                agent_mode=self.agent_mode,
-            ),
-            self.edit_mode,
+            dict(self.session, scope=self.scope),
+            self.mode,
             self.proposal,
         )
         if (
@@ -1732,25 +1898,14 @@ class Chat:
                     "Approval prepares an edit request. Review each diff before applying."
                 )
             )
-        elif self.agent_mode and not self.session["busy"] and not self.menu:
-            markup = markup.replace(
-                "</body>",
-                ui_row(
-                    "Attach read-only context: @git:status · @git:diff · @git:staged · @git:branches"
-                )
-                + "</body>",
-            )
         if self.menu and not self.session.get("choosing"):
             markup = self.picker_markup()
         elif self.history:
             buttons = ui_button("Chat", "← Back to chat")
             if self.session.get("history_file"):
-                label = (
-                    "Local history · On"
-                    if self.session.get("local_history")
-                    else "Local history · Off"
+                buttons += ui_toggle(
+                    "LocalHistory", "Local history", self.session.get("local_history")
                 )
-                buttons += ui_button("LocalHistory", label)
             if self.session["messages"]:
                 buttons += ui_button("Rewind", "Rewind last turn")
             self.resume_options = archived_chats(self.session)
@@ -1784,12 +1939,12 @@ class Chat:
         if not (
             self.menu
             or self.history
-            or self.proposal
+            or (self.proposal and not self.can_follow_up())
             or self.plan
             or self.session["busy"]
         ):
             end = sublime.Region(self.prompt.size())
-            if self.prompt.size() == 1 and not composer_text(self.prompt):
+            if self.prompt.size() == 1 and not self.draft():
                 hint = (
                     "<body>"
                     + CHAT_STYLE
@@ -1816,7 +1971,7 @@ class Chat:
         self.render()
 
     def decide(self, action):
-        """Process review choices and confirm the final approved batch.
+        """Process review choices and apply approved changes on the final click.
 
         Args:
             action: Operation selected by the user.
@@ -1837,19 +1992,12 @@ class Chat:
             return
         if action in ("Approve", "Skip") and proposal.pending():
             proposal.choose(action == "Approve")
-            if not proposal.pending() and not proposal.accepted:
+            if not proposal.pending() and not proposal.approved_count:
                 self.dismiss("All changes skipped.")
             else:
                 self.render()
             return
-        if action != "Apply" or proposal.pending() or not proposal.accepted:
-            return
-        if not sublime.ok_cancel_dialog(
-            "Apply {} approved change(s) to {}?\nAssistant will not run Save.".format(
-                len(proposal.accepted), proposal.target
-            ),
-            "Apply approved",
-        ):
+        if action != "Apply" or proposal.pending() or not proposal.approved_count:
             return
         if self.closed or self.proposal is not proposal or not self.edit_mode:
             return
@@ -1861,7 +2009,7 @@ class Chat:
         if proposal.applied:
             self.dismiss(
                 "Applied {} change(s) to {}. Use Undo in the source to revert.".format(
-                    len(proposal.accepted), proposal.name
+                    proposal.approved_count, proposal.name
                 )
             )
             self.window.focus_view(proposal.view)
@@ -1922,12 +2070,12 @@ class Chat:
 
     def new_chat(self):
         """Archive the current chat and focus a blank composer on the same source."""
-        draft = composer_text(self.prompt)
+        draft = self.draft()
         self.archive_chat("" if draft.strip() == "/clear" else draft)
         self.session["draft"] = ""
-        replace(self.prompt, "\n")
+        self.set_draft("")
         self.render()
-        self.window.focus_view(self.prompt)
+        self.focus_prompt()
         sublime.status_message("Started chat {}".format(self.session["chat_number"]))
 
     def resume_chat(self, index):
@@ -1951,15 +2099,15 @@ class Chat:
             "Resume chat",
         ):
             return
-        self.archive_chat(composer_text(self.prompt))
+        self.archive_chat(self.draft())
         messages = [(a, b) for a, b in rows if a != "Unsent draft"]
         draft = next((b for a, b in rows if a == "Unsent draft"), "")
         self.session.update(messages=messages, draft=draft)
-        self.edit_mode = self.planning = self.agent_mode = False
+        self.mode = "Read"
         self.scope = "Auto"
-        replace(self.prompt, "\n" + draft)
+        self.set_draft(draft)
         self.render()
-        self.window.focus_view(self.prompt)
+        self.focus_prompt()
 
     def rewind(self):
         """Fork the conversation before the last prompt without undoing file edits."""
@@ -1969,13 +2117,13 @@ class Chat:
         )
         if index is None:
             return
-        self.archive_chat(composer_text(self.prompt))
+        self.archive_chat(self.draft())
         self.session.update(messages=turns[:index], draft=turns[index][1])
-        self.edit_mode = self.planning = self.agent_mode = False
+        self.mode = "Read"
         self.scope = "Auto"
-        replace(self.prompt, "\n" + turns[index][1])
+        self.set_draft(turns[index][1])
         self.render()
-        self.window.focus_view(self.prompt)
+        self.focus_prompt()
         sublime.status_message("Last prompt restored. File edits are unchanged.")
 
     def picker_markup(self):
@@ -1987,9 +2135,13 @@ class Chat:
         menu = self.menu
         field = menu["field"]
         profile = menu["profile"]
+        agent_row = ""
         if field == "Provider":
-            choices = "Agents  " + "".join(ui_button(name, name) for name in CLI_AGENTS)
-            choices += "<br>Assistant Direct  " + "".join(
+            agent_row = ui_row(
+                "Agents&nbsp;&nbsp; "
+                + "".join(ui_button(name, name) for name in CLI_AGENTS)
+            )
+            choices = "Assistant Direct&nbsp;&nbsp; " + "".join(
                 ui_button(name, name) for name in DIRECT_SERVICES
             )
         else:
@@ -2006,8 +2158,8 @@ class Chat:
                 if profile["name"] == "Compatible":
                     choices += ui_button("Endpoint", "Endpoint")
             else:
-                choices += ui_button(
-                    "Auth", "API key: " + ("on" if profile.get("auth") else "off")
+                choices += ui_toggle(
+                    "Auth", "API key", profile.get("auth")
                 ) + ui_button("Use", "Next")
         models = menu.get("models", [])
         offset = menu.get("offset", 0)
@@ -2020,7 +2172,8 @@ class Chat:
         if offset + 6 < len(models):
             options += ui_button("NextModels", "Next →")
         return ui_card(
-            ui_row(choices + ui_button("Cancel", "Cancel"), True)
+            agent_row
+            + ui_row(choices + ui_button("Cancel", "Cancel"), True)
             + (ui_row(options, True) if options else "")
             + ui_row(html.escape(menu["hint"]))
             + '<div class="studio-muted">Changing destination starts a new chat and saves the default.</div>'
@@ -2050,8 +2203,8 @@ class Chat:
             if endpoint
             else profile.get("model", "")
         )
-        replace(self.prompt, "\n" + value)
-        self.window.focus_view(self.prompt)
+        self.set_draft(value)
+        self.focus_prompt()
         self.render()
         if profile["name"] == "Ollama":
             self.provider_task(True)
@@ -2135,10 +2288,10 @@ class Chat:
 
     def end_picker(self):
         """Restore the exact unsent message after cancellation or save."""
-        replace(self.prompt, "\n" + self.menu["draft"])
+        self.set_draft(self.menu["draft"])
         self.menu = None
         self.render()
-        self.window.focus_view(self.prompt)
+        self.focus_prompt()
 
     def pick(self, action):
         """Handle inline provider, endpoint and model choices.
@@ -2177,18 +2330,18 @@ class Chat:
             self.render()
             return
         if action == "Endpoint":
-            profile["model"] = composer_text(self.prompt).strip()
+            profile["model"] = self.draft().strip()
             self.input_field("Endpoint")
             return
         if action == "Auth":
             profile["auth"] = not profile.get("auth")
-            menu["authorized_url"] = composer_text(self.prompt).strip()
+            menu["authorized_url"] = self.draft().strip()
             self.render()
             return
         if menu["field"] == "Provider":
             return
         if action == "Use" and menu["field"] == "Endpoint":
-            url = composer_text(self.prompt).strip()
+            url = self.draft().strip()
             if url != menu.get("authorized_url", profile.get("url")):
                 profile["auth"] = False
             profile["url"] = url
@@ -2197,7 +2350,7 @@ class Chat:
         if action == "Default":
             profile.pop("model", None)
         elif action == "Use":
-            profile["model"] = composer_text(self.prompt).strip()
+            profile["model"] = self.draft().strip()
         elif (
             action.startswith("pick")
             and action[4:].isdigit()
@@ -2216,12 +2369,15 @@ class Chat:
         """
         if self.closed or (isinstance(self.proposal, Batch) and self.proposal.applying):
             return
-        if self.proposal and action != "Close":
-            self.decide(action)
-            return
         if self.session.get("choosing") and action != "Close":
             return
         if self.session["busy"] and action not in ("Stop", "Close"):
+            return
+        if self.proposal and action not in ("Close", "Stop"):
+            if action == "Send" and self.can_follow_up():
+                self.submit()
+            else:
+                self.decide(action)
             return
         if self.menu and action != "Close":
             self.pick(action)
@@ -2229,7 +2385,7 @@ class Chat:
         if action == "Manager":
             self.menu = {
                 "field": "Manager",
-                "draft": composer_text(self.prompt),
+                "draft": self.draft(),
                 "profile": dict(self.session.get("provider", {"name": "Codex"})),
             }
             self.provider_task()
@@ -2238,7 +2394,7 @@ class Chat:
             self.menu = {
                 "field": "Provider",
                 "profile": profile,
-                "draft": composer_text(self.prompt),
+                "draft": self.draft(),
                 "hint": "Choose where to send prompts and attached code.",
             }
             if action == "Model" and profile["name"] in PROVIDERS:
@@ -2257,27 +2413,29 @@ class Chat:
         elif action == "Scope" and self.edit_mode:
             self.scope = SCOPES[(SCOPES.index(self.scope) + 1) % len(SCOPES)]
             self.render()
-        elif action in ("Read", "Mode", "Plan", "Agent"):
-            self.edit_mode = action == "Mode" and not self.edit_mode
-            self.planning = action == "Plan"
-            self.agent_mode = action == "Agent"
+        elif action in MODES:
+            # Switching off a mode must never enable more permissions.
+            self.mode = "Read" if action == self.mode else action
             self.plan = None
             self.render()
         elif action in ("ApprovePlan", "ModifyPlan", "CancelPlan") and self.plan:
             question, answer = self.plan
             self.plan = None
-            self.planning = action == "ModifyPlan"
-            self.edit_mode = action == "ApprovePlan"
-            draft = composer_text(self.prompt)
+            self.mode = {
+                "ModifyPlan": "Plan",
+                "ApprovePlan": "Mode",
+                "CancelPlan": "Read",
+            }[action]
+            draft = self.draft()
             if self.edit_mode:
                 draft = (
                     (question + "\n" + draft).rstrip() + "\n\nApproved plan:\n" + answer
                 )
             elif self.planning:
                 draft = "Revise the plan for " + question + "\n" + draft
-            replace(self.prompt, "\n" + draft)
+            self.set_draft(draft)
             self.render()
-            self.window.focus_view(self.prompt)
+            self.focus_prompt()
         elif action == "Stop":
             cancel(self.session)
             self.session.pop("progress", None)
@@ -2346,7 +2504,11 @@ class Chat:
         proposal = None
         if self.edit_mode and (not shortcut or shortcut == actions["Refactor"]):
             try:
-                proposal = Proposal(self.source, whole=self.scope == "File")
+                proposal = (
+                    self.proposal.followup()
+                    if self.proposal
+                    else Proposal(self.source, whole=self.scope == "File")
+                )
                 if self.scope == "Selection" and not self.had_selection:
                     raise ValueError("Select text first or change the edit scope.")
             except ValueError as exc:
@@ -2468,10 +2630,10 @@ class Chat:
                     ):
                         text = contents(view)
                     snapshots[name] = (text, (view.buffer_id(), view.change_count()))
-            batch = Batch(repo, names)
+            batch = Batch(repo, names, scope, self.proposal)
             session["messages"].append(("You", question))
-            if not shortcut and contents(self.prompt).strip() == question:
-                replace(self.prompt, "\n")
+            if not shortcut and self.draft().strip() == question:
+                self.set_draft("")
 
             def worker():
                 """Process the confirmed paths sequentially off the editor thread."""
@@ -2532,14 +2694,6 @@ class Chat:
             return
         if action != "Apply" or batch.pending() or not batch.accepted:
             return
-        if not sublime.ok_cancel_dialog(
-            "Apply changes to {} approved files in Sublime?\n"
-            "Files will open as unsaved buffers. Changed files will be skipped.".format(
-                len(batch.accepted)
-            ),
-            "Apply all approved",
-        ):
-            return
         if self.closed or self.proposal is not batch or not self.edit_mode:
             return
         batch.applying = True
@@ -2568,9 +2722,26 @@ class Chat:
                     count, len(batch.accepted), batch.report()
                 )
             )
-            self.window.focus_view(self.prompt)
+            self.focus_prompt()
             return
         item = batch.accepted[index]
+        if isinstance(item, Proposal):
+            # Paperclip attachments retain their exact views, including untitled
+            # buffers. Never reopen a closed target or find a replacement by name.
+            try:
+                if not item.valid(self.window):
+                    raise ValueError("Buffer changed or closed.")
+                self.authorized = item
+                item.view.run_command("studio_apply_approved")
+                if not item.applied:
+                    raise ValueError("Editor rejected the change.")
+                batch.results.append("Applied: " + item.name)
+            except Exception as exc:
+                batch.results.append("Failed: {} — {}".format(item.name, exc))
+            finally:
+                self.authorized = None
+            sublime.set_timeout(lambda: self.apply_next(batch, index + 1), 0)
+            return
         path = os.path.normpath(os.path.join(batch.repo, item.name))
         try:
             if not os.path.isfile(path) or os.path.normcase(
@@ -2604,6 +2775,7 @@ class Chat:
             if proposal.before != item.before:
                 raise ValueError("Source changed after review.")
             proposal.accepted = item.edits
+            proposal.prior = item.prior
             self.authorized = proposal
             try:
                 view.run_command("studio_apply_approved")
@@ -2622,7 +2794,7 @@ class Chat:
         Args:
             shortcut: Preset instruction, or None to use the typed question.
         """
-        if self.closed or self.proposal:
+        if self.closed or (self.proposal and (shortcut or not self.can_follow_up())):
             return
         session = self.session
         if self.menu:
@@ -2633,10 +2805,15 @@ class Chat:
         if self.plan:
             sublime.status_message("Choose Approve plan, Modify or Cancel first.")
             return
-        question = shortcut or contents(self.prompt).strip()
+        question = shortcut or self.draft().strip()
         if session["busy"] or session.get("choosing") or not question:
             return
         if question == "/clear":
+            if self.proposal:
+                sublime.status_message(
+                    "Apply or discard approved changes before clearing chat."
+                )
+                return
             self.new_chat()
             return
         editing = self.edit_mode and (not shortcut or shortcut == actions["Refactor"])
@@ -2660,10 +2837,23 @@ class Chat:
                 "Switch to edit mode",
             ):
                 return
-            self.edit_mode = True
+            self.mode = "Mode"
             self.scope = "Auto"
             scope = edit_scope(instructions, self.scope)
-        if not self._refresh_source(scope in ("File", "Folder", "Repository")):
+        if isinstance(self.proposal, Proposal):
+            if not self.proposal.valid(self.window):
+                self.dismiss(
+                    "Source changed or closed. Nothing applied. Request a new proposal."
+                )
+                return
+            # Use the original scope, including its approved changes. Never
+            # expand a selection when the user moves the caret between turns.
+            scope = self.scope
+        elif isinstance(self.proposal, Batch):
+            scope = self.proposal.scope
+            if not self._refresh_source(True):
+                return
+        elif not self._refresh_source(scope in ("File", "Folder", "Repository")):
             return
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
         root = settings.get("root")
@@ -2713,7 +2903,7 @@ class Chat:
         session["busy"] = True
         session["messages"].append(("You", question))
         if not shortcut:
-            replace(self.prompt, "\n")
+            self.set_draft("")
         trim(session)
         self.render()
         window_id = self.window.id()
@@ -2737,12 +2927,12 @@ class Chat:
                         raise ValueError(
                             "Source changed. Nothing applied. Please retry."
                         )
+                    waiting = len(proposal.changes)
                     answer = proposal.load(answer)
-                    if proposal.changes:
+                    new_count = len(proposal.changes) - waiting
+                    if new_count:
                         self.proposal = proposal
-                        answer += "\n\n{} change(s) proposed.".format(
-                            len(proposal.changes)
-                        )
+                        answer += "\n\n{} change(s) proposed.".format(new_count)
                     else:
                         answer += "\n\nNo edits proposed."
                 except ValueError as exc:
@@ -2773,14 +2963,14 @@ class Chat:
         if self.session:
             cancel(self.session)
         if self.session and self.prompt is not None and self.prompt.is_valid():
-            self.session["draft"] = (
-                self.menu["draft"] if self.menu else composer_text(self.prompt)
-            )
+            self.session["draft"] = self.menu["draft"] if self.menu else self.draft()
         for view in self.views:
             if view.is_valid() and view.window() == self.window:
                 self.window.focus_view(view)
                 if self.window.active_view() == view:
                     self.window.run_command("close_file")
+        if self.original is None:
+            return
         restored = restored_layout(self.original, self.layout, self.window.layout())
         if restored:
             self.window.set_layout(restored)
@@ -2790,6 +2980,447 @@ class Chat:
             and self.source.window() == self.window
         ):
             self.window.focus_view(self.source)
+
+
+ReviewTarget = namedtuple(
+    "ReviewTarget", "proposal source repo title context had_selection scope"
+)
+
+
+class DesktopChat(Chat):
+    """Use the same session, request and approval logic with a private stdio UI."""
+
+    def __init__(self, window, source):
+        super().__init__(window, source)
+        self.outbox = queue.Queue()
+        self.process = None
+        self.text = ""
+        self.epoch = self.revision = 0
+        self.notice = ""
+        self.parked = []
+
+    def current_target(self):
+        """Keep each review bound to its own buffer and selection."""
+        return ReviewTarget(
+            self.proposal,
+            self.source,
+            self.repo,
+            self.title,
+            self.context,
+            self.had_selection,
+            self.scope,
+        )
+
+    def select_target(self, target):
+        """Change the next edit target without switching conversations or drafts."""
+        (
+            self.proposal,
+            self.source,
+            self.repo,
+            self.title,
+            self.context,
+            self.had_selection,
+            self.scope,
+        ) = target
+        self.notice = ""
+        self.render()
+        self.focus_prompt()
+
+    def can_follow_up(self):
+        """Allow an attached target to receive edits while other reviews wait."""
+        if not self.proposal or self.session["busy"] or not self.edit_mode:
+            return False
+        if isinstance(self.proposal, Batch):
+            return not self.parked and super().can_follow_up()
+        return bool(
+            self.proposal.retargeted
+            or (
+                not self.proposal.pending()
+                and (self.proposal.approved_count or self.parked)
+            )
+        )
+
+    def attach(self, source):
+        """Attach a live editor selection, retaining pending and approved work."""
+        if not self.proposal:
+            super().attach(source)
+            return
+        if (
+            self.closed
+            or self.session["busy"]
+            or self.session.get("choosing")
+            or self.menu
+            or getattr(self.proposal, "applying", False)
+        ):
+            return
+        try:
+            self.attach_for_review(source)
+        except ValueError as exc:
+            self.notice = str(exc)
+            self.render()
+
+    def attach_for_review(self, source):
+        """Use the current editor view, never a path supplied by the frontend."""
+        if (
+            not source
+            or not source.is_valid()
+            or source.window() != self.window
+            or source.is_loading()
+        ):
+            raise ValueError("Select an editable tab in Sublime and try again.")
+        proposal = Proposal(source)
+        repo, title, context = source_context(self.window, source)
+        selected = "\nSelection starting at line " in context
+        targets = self.parked + [self.current_target()]
+        keep = []
+        for target in targets:
+            other = target.proposal
+            if isinstance(other, Batch):
+                paths = other.accepted + other.changes[other.index :]
+                if proposal.file and any(
+                    os.path.normcase(
+                        os.path.realpath(os.path.join(other.repo, item.name))
+                    )
+                    == os.path.normcase(os.path.realpath(proposal.file))
+                    for item in paths
+                ):
+                    raise ValueError(
+                        "This file already belongs to the folder or repository review."
+                    )
+            elif other.view.buffer_id() == source.buffer_id():
+                if not other.valid(self.window):
+                    raise ValueError(
+                        "This buffer changed since review. Revisit its earlier proposal first."
+                    )
+                proposal.retarget(other)
+                continue
+            if other.approved_count or other.pending():
+                keep.append(target)
+        self.parked = keep
+        self.select_target(
+            ReviewTarget(
+                proposal,
+                source,
+                repo,
+                title,
+                context,
+                selected,
+                "Selection" if selected else "File",
+            )
+        )
+
+    def dismiss(self, message):
+        """Skipping or invalidating one attachment must not drop the others."""
+        if self.parked:
+            self.session["messages"].append(("Status", message))
+            trim(self.session)
+            self.authorized = None
+            self.select_target(self.parked.pop())
+        else:
+            super().dismiss(message)
+
+    def decide(self, action):
+        """Route decisions to the active diff and apply only fully reviewed targets."""
+        if action == "Discard":
+            self.parked.clear()
+        if action != "Apply" or not self.parked:
+            super().decide(action)
+            return
+        targets = self.parked + [self.current_target()]
+        if not self.edit_mode or any(t.proposal.pending() for t in targets):
+            return
+        batch = next(
+            (t.proposal for t in targets if isinstance(t.proposal, Batch)), None
+        )
+        if not batch:
+            batch = Batch(self.repo, [])
+        for target in targets:
+            item = target.proposal
+            if isinstance(item, Proposal) and item.approved_count and item.preview():
+                batch.names.append(item.name)
+                batch.changes.append(item)
+                batch.index += 1
+                batch.accepted.append(item)
+        if batch.accepted:
+            self.parked.clear()
+            self.proposal = batch
+            self.decide_batch(batch, "Apply")
+
+    def open(self):
+        """Launch a single companion owned by this Sublime window."""
+        settings = sublime.load_settings("StudioAssistant.sublime-settings")
+        root = settings.get("root")
+        python = assistant_command(root)[0]
+        self.process = subprocess.Popen(
+            [
+                python,
+                "-I",
+                os.path.join(root, DESKTOP_HOST),
+                str(self.window.hwnd()),
+                "dock" if settings.get("dock_assistant", True) else "float",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            creationflags=0x08000000,
+        )
+        for target in (self.write_states, self.read_actions):
+            threading.Thread(target=target, daemon=True).start()
+        self.attach(self.source)
+
+    def write_states(self):
+        """Keep pipe backpressure off the editor thread."""
+        try:
+            with self.process.stdin as pipe:
+                for state in iter(self.outbox.get, None):
+                    pipe.write((json.dumps(state) + "\n").encode("utf8"))
+                    pipe.flush()
+        except OSError:
+            pass
+
+    def read_actions(self):
+        """Marshal UI actions onto Sublime's main thread."""
+        try:
+            with self.process.stdout as pipe:
+                for line in pipe:
+                    try:
+                        event = json.loads(line.decode("utf8"))
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict):
+                        sublime.set_timeout(lambda data=event: self.receive(data), 0)
+        finally:
+            exit_code = self.process.wait()
+            sublime.set_timeout(lambda: self.disconnected(exit_code), 0)
+
+    def disconnected(self, exit_code):
+        """Release jobs and restore the native fallback after startup failure."""
+        if self.closed:
+            return
+        self.close()
+        if exit_code:
+            sublime.error_message(
+                "Assistant window exited ({}). Check WebView2 or set desktop_ui to false "
+                "in StudioAssistant.sublime-settings.".format(exit_code)
+            )
+
+    def draft(self):
+        """Return the most recent desktop input."""
+        return self.text
+
+    def set_draft(self, text):
+        """Invalidate any queued typing from the old composer."""
+        self.text = text
+        self.epoch += 1
+
+    restore_draft = set_draft
+
+    def focus_prompt(self):
+        """Bring the companion forward when the shortcut reattaches a file."""
+        self.outbox.put({"focus": True})
+
+    def close(self):
+        """Signal EOF so the companion restores the window and exits."""
+        if self.closed:
+            return
+        if self.session:
+            self.session["draft"] = self.menu["draft"] if self.menu else self.text
+        self.outbox.put(None)
+        super().close()
+
+    def receive(self, event):
+        """Reject stale controls, especially duplicate approvals and submissions."""
+        if self.closed or event.get("epoch") != self.epoch:
+            return
+        action = event.get("action")
+        text = event.get("text")
+        if not isinstance(action, str) or not isinstance(text, str):
+            return
+        if action == "Draft":
+            self.text = text
+            return
+        if event.get("revision") != self.revision:
+            return
+        self.text = text
+        previous = self.revision
+        self.notice = ""
+        try:
+            self.dispatch(action)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            self.notice = str(exc)
+        if self.revision == previous:
+            self.render()
+
+    def dispatch(self, action):
+        """Only accept named chat operations. Never forward arbitrary editor commands."""
+        if action == "Help":
+            readme = "https://github.com/suekieza/sublime-mcp/blob/main/README.md"
+            if not webbrowser.open_new_tab(readme):
+                self.notice = "Could not open the browser. Visit " + readme
+            return
+        if self.menu:
+            if action in (
+                "Cancel",
+                "Use",
+                "Default",
+                "Discover",
+                "Effort",
+                "Auth",
+                "Endpoint",
+            ):
+                self.click(action)
+            return
+        if self.session["busy"] or self.session.get("choosing"):
+            if action == "Stop":
+                self.click(action)
+            return
+        if action == "Attach":
+            self.attach(self.window.active_view())
+            return
+        if self.proposal:
+            if getattr(self.proposal, "applying", False):
+                return
+            if action.startswith("Target") and action[6:].isdigit():
+                index = int(action[6:])
+                if index < len(self.parked):
+                    target = self.parked.pop(index)
+                    if self.proposal.pending() or self.proposal.approved_count:
+                        self.parked.append(self.current_target())
+                    self.select_target(target)
+                return
+            if action in ("Approve", "Skip", "Apply", "Discard", "Send"):
+                self.click(action)
+            return
+        if action in PROVIDERS:
+            self.click("Provider")
+            self.click(action)
+        elif action == "Detach":
+            self.source = None
+            self.context = self.title = ""
+            self.had_selection = False
+            self.mode, self.scope, self.plan = "Read", "Auto", None
+        elif action in SCOPES and self.edit_mode:
+            self.scope = action
+        elif action in MODES and self.mode != action:
+            self.click(action)
+        elif action.startswith("Resume") and action[6:].isdigit():
+            self.click(action)
+        elif action in (
+            "New",
+            "Send",
+            "Explain",
+            "Review",
+            "Refactor",
+            "Model",
+            "Manager",
+            "History",
+            "Chat",
+            "Rewind",
+            "LocalHistory",
+            "Copy",
+            "ModifyPlan",
+            "ApprovePlan",
+            "CancelPlan",
+        ):
+            if action == "Refactor" and not self.edit_mode:
+                self.notice = "Choose Edit with approval to request a refactor."
+                return
+            if action in actions and not self.source:
+                self.notice = "Attach a file or selection first."
+                return
+            self.click(action)
+            if (
+                action in ("Send", "Explain", "Review", "Refactor")
+                and not self.session["busy"]
+            ):
+                self.notice = (
+                    "Request not sent. Check the attachment and Sublime status bar."
+                )
+
+    def render(self):
+        """Send display state only. Source text stays in Sublime until requested."""
+        if self.closed:
+            return
+        session = self.session
+        save_history(session)
+        profile = session["provider"]
+        self.resume_options = archived_chats(session) if self.history else []
+        proposal = self.proposal
+        review = None
+        if proposal:
+            targets = self.parked + [self.current_target()]
+            diff = (
+                proposal.preview()
+                if proposal.pending()
+                else "\n".join(
+                    t.proposal.preview()
+                    for t in targets
+                    if not t.proposal.pending() and t.proposal.approved_count
+                )
+            )
+            review = {
+                "diff": diff,
+                "summary": proposal.summary,
+                "index": proposal.index,
+                "total": len(proposal.changes),
+                "approved": sum(t.proposal.approved_count for t in targets),
+                "otherTargets": [
+                    {
+                        "title": (
+                            t.proposal.scope
+                            if isinstance(t.proposal, Batch)
+                            else t.title
+                        ),
+                        "pending": t.proposal.pending(),
+                        "approved": t.proposal.approved_count,
+                    }
+                    for t in self.parked
+                ],
+                "canFollowUp": self.can_follow_up(),
+                "scope": proposal.scope if isinstance(proposal, Batch) else self.scope,
+                "applying": getattr(proposal, "applying", False),
+            }
+        picker = None
+        if self.menu:
+            picker = {
+                "field": self.menu["field"],
+                "hint": self.menu.get("hint", ""),
+                "models": self.menu.get("models", []),
+                "name": self.menu["profile"]["name"],
+                "auth": self.menu["profile"].get("auth", False),
+                "effort": self.menu["profile"].get("effort", "default"),
+            }
+        self.revision += 1
+        self.outbox.put(
+            {
+                "revision": self.revision,
+                "epoch": self.epoch,
+                "text": self.text,
+                "provider": profile["name"],
+                "model": profile.get("model") or "CLI default",
+                "route": provider_route(profile),
+                "providers": PROVIDERS,
+                "title": self.title if self.source else "",
+                "mode": self.mode,
+                "scope": self.scope,
+                "scopes": SCOPES,
+                "plan": bool(self.plan),
+                "messages": list(session["messages"]),
+                "busy": session["busy"],
+                "progress": session.get("progress", "Thinking…"),
+                "notice": self.notice,
+                "picker": picker,
+                "choosing": bool(session.get("choosing")),
+                "history": self.history,
+                "chats": [label for label, _ in self.resume_options],
+                "number": session.get("chat_number", 1),
+                "local": (
+                    session.get("local_history")
+                    if session.get("history_file")
+                    else None
+                ),
+                "review": review,
+            }
+        )
 
 
 class StudioConnectBackendCommand(sublime_plugin.WindowCommand):
@@ -2860,7 +3491,19 @@ class StudioAssistantCommand(sublime_plugin.WindowCommand):
             else:
                 pane.attach(source)
             return
-        pane = Chat(self.window, source)
+        settings = sublime.load_settings("StudioAssistant.sublime-settings")
+        root = settings.get("root") or ""
+        desktop = (
+            os.name == "nt"
+            and settings.get("desktop_ui", True)
+            and root
+            and os.path.isfile(os.path.join(root, DESKTOP_PAGE))
+            and os.path.isfile(os.path.join(root, DESKTOP_HOST))
+            and os.path.isdir(
+                os.path.join(root, ".venv", "Lib", "site-packages", "webview")
+            )
+        )
+        pane = (DesktopChat if desktop else Chat)(self.window, source)
         panes[self.window.id()] = pane
         try:
             pane.open()
@@ -2908,7 +3551,10 @@ class StudioChatEvents(sublime_plugin.EventListener):
         """
         pane = panes.pop(window.id(), None)
         if pane:
-            pane.closed = True
+            if isinstance(pane, DesktopChat):
+                pane.close()
+            else:
+                pane.closed = True
         for key in list(sessions):
             if key[0] == window.id():
                 cancel(sessions.pop(key))
