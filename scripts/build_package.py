@@ -19,7 +19,7 @@ def build():
         commands.append(
             {
                 "command": "studio_connect_backend",
-                "caption": "Assistant: Connect Backend",
+                "caption": "Text Assistant: Connect Backend",
             }
         )
         archive.writestr("Default.sublime-commands", json.dumps(commands))

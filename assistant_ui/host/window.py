@@ -3,6 +3,7 @@
 from pathlib import Path
 
 BUILD_DIR = Path(__file__).resolve().parents[2] / "build" / "assistant_ui"
+APP_NAME = "Text Assistant"
 
 
 def enable_spelling_menu(window):

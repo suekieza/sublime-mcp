@@ -22,7 +22,7 @@ for (const [name, entry, stylesheet] of [
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const css = (name === "manager" ? "" : base) + (await readFile(stylesheet, "utf8"));
-  const title = name === "manager" ? "Assistant Manager" : "Sublime MCP Assistant";
+  const title = name === "manager" ? "Assistant Manager" : "Text Assistant";
   const page = new URL(name + ".html", output);
   await writeFile(
     page,

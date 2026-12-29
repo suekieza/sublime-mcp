@@ -10,6 +10,7 @@ else:
 
 
 def _target(name):
+    # Keep the original storage identifier so existing Windows keys still work.
     return "Sublime MCP Assistant/" + name
 
 

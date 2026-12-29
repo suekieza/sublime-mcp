@@ -61,7 +61,7 @@ wait_marker() {
   return 1
 }
 wait_marker chat.ready
-window="$(xdotool search --onlyvisible --name 'Ask Assistant.*Sublime Text' | tail -n 1)"
+window="$(xdotool search --onlyvisible --name 'Ask Text Assistant.*Sublime Text' | tail -n 1)"
 xdotool windowactivate --sync "$window"
 wmctrl -i -r "$(printf '0x%x' "$window")" -b add,maximized_vert,maximized_horz
 sleep 2

@@ -2,7 +2,7 @@
 
 import webview
 
-from window import BUILD_DIR, enable_spelling_menu
+from window import APP_NAME, BUILD_DIR, enable_spelling_menu
 
 
 def main():
@@ -12,7 +12,7 @@ def main():
         raise SystemExit("Run npm run build in assistant_ui/ first.")
     screen = webview.screens[0]
     window = webview.create_window(
-        "Sublime MCP Assistant · Offline preview",
+        APP_NAME + " · Offline preview",
         html=page.read_text(encoding="utf-8"),
         width=min(730, screen.width - 32),
         height=min(890, screen.height - 90),

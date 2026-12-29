@@ -17,7 +17,7 @@ import win32gui as gui
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from docking import Dock
-from window import BUILD_DIR, enable_spelling_menu
+from window import APP_NAME, BUILD_DIR, enable_spelling_menu
 
 PAGE = BUILD_DIR / "assistant.html"
 
@@ -52,7 +52,7 @@ def main():
     editor = int(sys.argv[1])
     bridge = Bridge()
     window = webview.create_window(
-        "Sublime MCP Assistant",
+        APP_NAME,
         html=PAGE.read_text(encoding="utf8"),
         js_api=bridge,
         width=730,

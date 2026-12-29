@@ -9,17 +9,18 @@ branches, and resolve individual merge conflicts with a recoverable backup.
 **Early release.** Tested on Windows with Python 3.13, Git, Sublime Text 4
 and Sublime Merge. macOS and Linux setup is experimental.
 
-## Assistant Workspace
+## Text Assistant
 
 On Windows, the [WebView2 companion](assistant_ui/README.md) opens beside Sublime
-Text without adding editor groups. Press **Ctrl+Alt+Space** to open it or
+Text without adding editor groups. Choose **Text Assistant: Open Chat** in the
+Command Palette or press **Ctrl+Alt+Space** to open it or
 attach the active selection. **Float** releases the window and **Dock** moves
 it back beside Sublime. Select **Edit** before using **Refactor**. Approve or
 skip each change. You can send another request before applying. Follow-ups
 use the approved version, while your editor still shows the original text.
 Click **Apply all approved** to apply the combined diff. Changes stay unsaved.
 
-![Sublime MCP Assistant redesign concept with a conversation, provider and model,
+![Text Assistant design concept with a conversation, provider and model,
 selection context, diff approvals and multiline composer](docs/images/assistant-ui-concept.png)
 
 *Design concept. The Windows companion uses a separate WebView2 window.
@@ -31,7 +32,7 @@ settings before sending code that needs to stay local.
 
 ## Assistant Manager
 
-Open **Assistant: Manager** from the Sublime Text Command Palette, choose
+Open **Text Assistant: Manager** from the Sublime Text Command Palette, choose
 **Settings → Open Assistant Manager** in the Windows companion, or click
 **Manager** in the native Text or Merge assistant. On Windows the
 [WebView2 dashboard](assistant_ui/README.md) opens in a separate window.
@@ -512,7 +513,7 @@ pull requests. CI runs after upload, so check sensitive changes locally first.
 Run `python -m scripts.build_package` from the checkout to build
 `build/StudioAssistant.sublime-package`. This archive contains the Text
 frontend and platform keymaps. To use it with an existing trusted backend,
-put the archive in Installed Packages and run **Assistant: Connect Backend**.
+put the archive in Installed Packages and run **Text Assistant: Connect Backend**.
 Select the checkout containing `assistant.py` and its prepared `.venv`.
 Use either the loose Text plugin installed by the setup script or the packed
 frontend, since loose files override archived ones. For a complete first

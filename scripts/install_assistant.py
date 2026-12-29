@@ -74,10 +74,11 @@ def files():
                     ]
                 },
             }
-        commands = [dict(action, caption="Assistant: Open Chat")]
+        title = "Text Assistant" if app == text_app else "Assistant"
+        commands = [dict(action, caption=title + ": Open Chat")]
         if app == text_app:
             commands.append(
-                {"command": "studio_manager", "caption": "Assistant: Manager"}
+                {"command": "studio_manager", "caption": "Text Assistant: Manager"}
             )
         write("Default.sublime-commands", commands)
         keys = [dict(action, keys=["ctrl+alt+space"])]
@@ -513,7 +514,7 @@ def main():
             return
     if action == "update-text":
         install(text_only=True)
-        print("Sublime Text assistant updated. Press Ctrl+Alt+Space in the editor.")
+        print("Text Assistant updated. Press Ctrl+Alt+Space in the editor.")
         return
     if action == "uninstall":
         uninstall()

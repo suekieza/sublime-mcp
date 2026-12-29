@@ -1,4 +1,4 @@
-# Sublime Text companion
+# Text Assistant
 
 ## Windows setup
 

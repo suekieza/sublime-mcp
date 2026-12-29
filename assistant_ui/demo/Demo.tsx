@@ -105,7 +105,7 @@ function App() {
       <main>
         <header className="top">
           <Logo />
-          <h1>Sublime MCP Assistant</h1>
+          <h1>Text Assistant</h1>
           <button className="new" disabled={busy} onClick={() => start()} aria-label="New Chat">
             <Plus />
             <span>New Chat</span>

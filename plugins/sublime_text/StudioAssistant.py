@@ -537,7 +537,7 @@ def chat_header(proposal):
     if not proposal:
         return ui_card(
             '<div class="studio-title"><span class="studio-accent">◆</span> '
-            "Assistant</div>"
+            "Text Assistant</div>"
             '<div class="studio-muted">Chat</div>'
         )
     summary = " ".join(proposal.summary.split())
@@ -618,7 +618,7 @@ def chat_toolbar(profile, title, locked, history, number=1):
     )
     return ui_card(
         ui_row(
-            '<span class="studio-title"><span class="studio-accent">◆</span> Assistant</span>&nbsp;&nbsp; '
+            '<span class="studio-title"><span class="studio-accent">◆</span> Text Assistant</span>&nbsp;&nbsp; '
             + (
                 ""
                 if locked
@@ -1681,7 +1681,7 @@ class Chat:
         self.original = self.window.layout()
         self.layout = split_layout(self.original)
         self.window.set_layout(self.layout)
-        self.toolbar = self.create("Assistant")
+        self.toolbar = self.create("Text Assistant")
         self.toolbar.set_read_only(True)
         self.toolbar.settings().set("scroll_past_end", False)
         self.header = sublime.PhantomSet(self.toolbar, "studio_header")
@@ -1689,7 +1689,7 @@ class Chat:
         self.file_links = sublime.PhantomSet(self.log, "studio_files")
         self.log.set_read_only(True)
         self.log.set_syntax_file("Packages/Markdown/Markdown.sublime-syntax")
-        self.prompt = self.create("Ask Assistant")
+        self.prompt = self.create("Ask Text Assistant")
         self.prompt.settings().set("studio_composer", True)
         self.prompt.settings().set("spell_check", True)
         self.prompt.settings().set("highlight_line", True)
@@ -3199,7 +3199,7 @@ class DesktopChat(Chat):
         self.close()
         if exit_code:
             sublime.error_message(
-                "Assistant window exited ({}). Check WebView2 or set desktop_ui to false "
+                "Text Assistant window exited ({}). Check WebView2 or set desktop_ui to false "
                 "in StudioAssistant.sublime-settings.".format(exit_code)
             )
 

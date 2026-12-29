@@ -62,7 +62,7 @@ function App({ api }: { api: Bridge }) {
         setState(next);
       }
     }
-    read().catch(() => setError("Connection lost. Reopen Assistant from Sublime."));
+    read().catch(() => setError("Connection lost. Reopen Text Assistant from Sublime."));
   }, [api]);
   useEffect(() => {
     const el = log.current;
@@ -105,7 +105,7 @@ function App({ api }: { api: Bridge }) {
       <main>
         <header className="top">
           <Logo />
-          <h1>Sublime MCP Assistant</h1>
+          <h1>Text Assistant</h1>
           <button
             className="new"
             aria-label="New Chat"
@@ -523,6 +523,6 @@ function start() {
 if (window.pywebview?.api) start();
 else {
   document.getElementById("root")!.textContent =
-    "Open Assistant from Sublime Text with Ctrl+Alt+Space.";
+    "Open Text Assistant from Sublime Text with Ctrl+Alt+Space.";
   window.addEventListener("pywebviewready", start, { once: true });
 }

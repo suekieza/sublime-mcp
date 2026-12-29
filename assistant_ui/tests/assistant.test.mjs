@@ -15,6 +15,8 @@ try {
   const editor = page.getByRole("textbox", { name: "Message" });
   await page.goto(new URL("../../build/assistant_ui/demo.html", import.meta.url).href);
   await editor.waitFor();
+  assert.equal(await page.title(), "Text Assistant · Offline preview");
+  assert.equal(await page.locator("h1").innerText(), "Text Assistant");
   assert.equal(await editor.getAttribute("spellcheck"), "true");
 
   for (const [width, height] of [
@@ -170,6 +172,8 @@ try {
     };
   });
   await page.goto(new URL("../../build/assistant_ui/assistant.html", import.meta.url).href);
+  assert.equal(await page.title(), "Text Assistant");
+  assert.equal(await page.locator("h1").innerText(), "Text Assistant");
   assert.equal(await editor.getAttribute("spellcheck"), "true");
   await editor.fill("A change for another file");
   await click("Settings");
