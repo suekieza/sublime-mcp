@@ -3,10 +3,10 @@
 import sys
 
 if sys.platform == "win32":
-    import pywintypes
-    import win32cred
+    import pywintypes  # pylint: disable=import-error  # Windows-only pywin32
+    import win32cred  # pylint: disable=import-error  # Windows-only pywin32
 else:
-    win32cred = None
+    pywintypes = win32cred = None
 
 
 def _target(name):

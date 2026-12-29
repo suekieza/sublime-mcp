@@ -5,8 +5,8 @@ import json
 import os
 import traceback
 
-import sublime
-import sublime_plugin
+import sublime  # pylint: disable=import-error  # supplied by Sublime Text
+import sublime_plugin  # pylint: disable=import-error  # supplied by Sublime Text
 
 
 def capture_path(name):
