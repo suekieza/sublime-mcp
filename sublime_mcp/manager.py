@@ -11,7 +11,7 @@ import threading
 
 import httpx
 
-from sublime_mcp import agents, privacy, providers
+from sublime_mcp import agents, credentials, privacy, providers
 
 
 def catalog(profile):
@@ -48,33 +48,49 @@ def catalog(profile):
     )
 
 
-def diagnostics(updates=False, models=None):
-    """Inspect local installations and optionally compare public npm versions.
+def credential_status():
+    """Report key sources without sending key material to the dashboard."""
+    result = {}
+    for name, (_, env) in providers.ENDPOINTS.items():
+        try:
+            if os.environ.get(env, "").strip():
+                source = "Environment"
+            elif credentials.read(name):
+                source = "Windows"
+            else:
+                source = "Missing"
+        except (RuntimeError, UnicodeError):
+            source = "Unavailable"
+        result[name] = {"variable": env, "source": source}
+    return result
 
-    Args:
-        updates: Whether to check for newer npm packages.
-        models: Optional list to populate with installed Ollama model names.
 
-    Returns:
-        Agent versions, dependency status and locally available models.
-    """
-    lines = ["AGENTS", "Assistant Direct    Built in"]
+def inspect_system(updates=False):
+    """Collect local diagnostics and optional, explicitly requested npm checks."""
+    if updates and privacy.mode() == "Local only":
+        raise ValueError("Update checks are disabled in Local only mode.")
+    versions = {"Assistant Direct": "Built in"}
+    checks = []
     for name, (_, package) in agents.TOOLS.items():
         try:
             installed = agents.version(name)
-            lines.append(f"{name}    {installed}")
-            if name == "Codex" and agents.executable(name):
+            versions[name] = installed
+            path = agents.executable(name)
+            if name == "Codex" and path:
                 login = subprocess.run(
-                    [agents.executable(name), "login", "status"],
+                    [path, "login", "status"],
                     capture_output=True,
                     timeout=8,
                     creationflags=agents.HIDDEN,
                 )
-                lines.append(
-                    "    CLI login: "
-                    + ("active" if login.returncode == 0 else "unverified")
+                versions["  CLI login"] = (
+                    "Active" if login.returncode == 0 else "Unverified"
                 )
-            if updates and agents.executable(name):
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            versions.setdefault(name, "Version check unavailable")
+            continue
+        if updates and path:
+            try:
                 response = httpx.get(
                     f"https://registry.npmjs.org/{package}/latest",
                     timeout=6,
@@ -82,41 +98,66 @@ def diagnostics(updates=False, models=None):
                 )
                 response.raise_for_status()
                 latest = response.json()["version"]
-                if latest not in installed:
-                    lines.append(f"    Available npm version: {latest}")
-        except (
-            OSError,
-            ValueError,
-            RuntimeError,
-            subprocess.SubprocessError,
-            httpx.HTTPError,
-        ):
-            lines.append(f"{name}    Version check unavailable")
-    lines += [
-        "",
-        "DEPENDENCIES",
-        "npm    " + (shutil.which("npm") or "Not found"),
-        "Git    " + (shutil.which("git") or "Not found"),
-        "",
-        "API CREDENTIALS",
-    ]
-    for name, (_, key) in providers.ENDPOINTS.items():
-        lines.append(
-            f"{name}    {key} " + ("set" if os.environ.get(key) else "missing")
-        )
-    lines += ["", "LOCAL MODELS"]
+                checks.append(f"{name}    {installed}    npm latest {latest}")
+            except (httpx.HTTPError, KeyError, ValueError, TypeError):
+                checks.append(f"{name}    Update check unavailable")
+    if updates and not checks:
+        checks.append("No installed agents to check.")
+    dependencies = {
+        name: shutil.which(name.lower()) or "Not found" for name in ("npm", "Git")
+    }
+    keys = credential_status()
+    models = {}
     try:
         result = httpx.get(providers.OLLAMA + "/api/tags", trust_env=False, timeout=3)
         result.raise_for_status()
-        entries = result.json()["models"]
-        if models is not None:
-            models.extend(item["name"] for item in entries)
-        lines.extend(f"{m['name']}    {m.get('size', 0)/1e9:.2f} GB" for m in entries)
-        if not entries:
-            lines.append("Ollama connected · No models installed")
+        models = {
+            row["name"]: f"{row.get('size', 0)/1e9:.2f} GB"
+            for row in result.json()["models"]
+        }
+        model_status = "Ollama connected · No models installed"
     except (httpx.HTTPError, KeyError, ValueError, TypeError):
-        lines.append("Ollama unavailable on port 11434")
-    return "\n".join(lines)
+        model_status = "Ollama unavailable on port 11434"
+
+    def section(title, rows):
+        width = max(map(len, rows)) + 4
+        return "\n".join(
+            [title] + [f"{key:<{width}}{value}" for key, value in rows.items()]
+        )
+
+    text = "\n\n".join(
+        [
+            section("AGENTS", versions),
+            section("DEPENDENCIES", dependencies),
+            section(
+                "API CREDENTIALS",
+                {
+                    name: item["variable"] + " " + item["source"].lower()
+                    for name, item in keys.items()
+                },
+            ),
+            (
+                section("LOCAL MODELS", models)
+                if models
+                else "LOCAL MODELS\n" + model_status
+            ),
+        ]
+    )
+    return {
+        "text": text,
+        "models": models,
+        "credentials": keys,
+        "versions": versions,
+        "updates": "\n".join(checks),
+    }
+
+
+def diagnostics(updates=False, models=None):
+    """Format the same report for the native Tk manager."""
+    report = inspect_system(updates)
+    if models is not None:
+        models.extend(report["models"])
+    return report["text"] + ("\n\nUPDATES\n" + report["updates"] if updates else "")
 
 
 def pull(model, report):

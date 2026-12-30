@@ -1,11 +1,12 @@
 """Disposable VM-only test harness for capturing real Sublime Text rendering."""
+
 import importlib
 import json
 import os
 import traceback
 
-import sublime
-import sublime_plugin
+import sublime  # pylint: disable=import-error  # supplied by Sublime Text
+import sublime_plugin  # pylint: disable=import-error  # supplied by Sublime Text
 
 
 def capture_path(name):
@@ -95,7 +96,7 @@ def start(attempt):
         pane.log.show(0)
         pane.prompt.show(0)
         assert pane.log.is_read_only() and pane.prompt.settings().get("studio_composer")
-        assert len(window.layout()["cells"]) == 3
+        assert len(window.layout()["cells"]) == len(pane.original["cells"]) + 3
         record("chat.ready", "Native chat views created and rendered")
     except Exception:
         record("harness-error.log", traceback.format_exc())

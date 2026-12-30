@@ -54,19 +54,26 @@ def main():
 
         preview()
     elif sys.argv[1:2] == ["--manager"]:
-        setup_tk()
-        import tkinter as tk
-        from sublime_mcp.manager import show
+        from sublime_mcp import manager_dashboard
 
-        root = tk.Tk()
-        root.withdraw()
         profile = (
             json.loads(sys.stdin.buffer.read())
             if "--json" in sys.argv
             else providers.load()
         )
-        selected = show(root, profile)
-        root.destroy()
+        if manager_dashboard.available():
+            selected = manager_dashboard.open_window(profile)
+        else:
+            setup_tk()
+            import tkinter as tk
+            from sublime_mcp.manager import show
+
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                selected = show(root, profile)
+            finally:
+                root.destroy()
         if "--json" in sys.argv:
             sys.stdout.buffer.write(json.dumps({"profile": selected}).encode("utf8"))
     elif sys.argv[1:2] in (["--list-local"], ["--list-models"], ["--save-provider"]):
@@ -102,7 +109,7 @@ def main():
         if "--json" in sys.argv:
             sys.stdout.buffer.write(json.dumps(selected).encode("utf8"))
     elif sys.argv[1:2] == ["--review-mcp"]:
-        from sublime_mcp.assistant_mcp import serve
+        from sublime_mcp.review_server import serve
 
         serve(sys.argv[2])
     elif sys.argv[1:2] == ["--ask-json"]:

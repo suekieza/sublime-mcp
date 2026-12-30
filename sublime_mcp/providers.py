@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from sublime_mcp import agents
+from sublime_mcp import agents, credentials
 
 CONFIG = Path.home() / ".sublime-assistant" / "provider.json"
 OLLAMA = "http://127.0.0.1:11434"
@@ -172,6 +172,8 @@ def headers(profile):
     else:
         return {}
     value = os.environ.get(env, "").strip()
+    if not value and profile["name"] in ENDPOINTS:
+        value = credentials.read(profile["name"])
     if not value:
         raise ValueError(f"Set {env} and restart the application.")
     if profile["name"] == "Anthropic":

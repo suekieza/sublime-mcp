@@ -1,0 +1,58 @@
+aside {
+  display: none;
+  background: #17191c;
+  border-right: 6px solid #101114;
+}
+.filebar,
+.status {
+  background: #23262b;
+  color: var(--muted);
+  justify-content: space-between;
+  padding: 0 18px;
+  font-size: 13px;
+}
+.filebar strong {
+  padding: 12px 24px;
+  color: #fff;
+  background: #17191c;
+  font-size: 15px;
+  font-weight: 500;
+}
+.status {
+  padding: 4px 14px;
+}
+.source {
+  flex: 1;
+  overflow: auto;
+  font: 15px/1.5 var(--mono);
+  padding: 12px 0 16px;
+  scrollbar-width: thin;
+}
+.source > div {
+  min-width: max-content;
+  white-space: pre;
+  padding-right: 16px;
+}
+.number {
+  display: inline-block;
+  width: 64px;
+  text-align: right;
+  padding-right: 20px;
+  color: #a5a9b1;
+  user-select: none;
+}
+.selected {
+  background: #394459;
+}
+.changed {
+  background: #1e4029;
+}
+@media (min-width: 1140px) {
+  aside {
+    display: flex;
+    flex: 1;
+  }
+  aside + main {
+    flex: 0 0 clamp(580px, 45vw, 755px);
+  }
+}

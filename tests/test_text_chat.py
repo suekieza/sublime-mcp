@@ -70,6 +70,7 @@ class ChatTests(unittest.TestCase):
         with patch.object(pane, "attach"):
             pane.open()
         self.assertEqual(pane.views, [toolbar, log, prompt])
+        prompt.settings().set.assert_any_call("spell_check", True)
         self.assertEqual(
             [call.args for call in window.set_view_index.call_args_list],
             [(toolbar, 1, 0), (log, 2, 0), (prompt, 3, 0)],
@@ -303,7 +304,7 @@ class ChatDesignTests(unittest.TestCase):
             self.profile,
             '<a href="Stop">file</a>',
             {"busy": busy, "choosing": choosing},
-            edit,
+            "Mode" if edit else "Read",
             proposal,
         )
         if not (busy or choosing or proposal):
@@ -321,8 +322,62 @@ class ChatDesignTests(unittest.TestCase):
             self.m.ui_button("New", "New") + self.m.ui_button("Close", "×")
         )
         self.assertIn("</a></span>&nbsp;&nbsp; <span", row)
+        self.assertIn("</a></span></div>", row)
+        self.assertIn(".studio-slot { white-space: nowrap; }", self.m.CHAT_STYLE)
+        self.assertIn(".studio-actions { line-height: 2.15rem;", self.m.CHAT_STYLE)
+        self.assertIn(
+            ".studio-clearance { font-size: 0.8rem; line-height: 0.85rem;",
+            self.m.CHAT_STYLE,
+        )
         self.assertTrue(row.endswith('<div class="studio-clearance">&nbsp;</div>'))
         self.assertNotIn("studio-clearance", self.m.ui_row("Context"))
+
+    def test_picker_and_mode_row_spacing(self):
+        """Each control group reserves its own baseline and trailing space."""
+        pane = Mock()
+        pane.menu = dict(field="Provider", profile=self.profile, hint="")
+        picker = self.m.Chat.picker_markup(pane)
+        self.assertNotIn("<br>", picker)
+        self.assertEqual(picker.count('class="studio-clearance"'), 2)
+        for mode in self.m.MODES:
+            markup = self.m.composer_controls(
+                self.profile, "file", {"busy": False}, mode, None
+            )
+            self.assertEqual(
+                markup.count('class="studio-clearance"'), 3 if mode == "Mode" else 2
+            )
+            self.assertEqual(markup.count("</a></span>&nbsp;&nbsp; <span"), 5)
+
+    def test_mode_toggles(self):
+        """Every mode is clickable, exclusive, and can return to read-only."""
+        m = self.m
+        window = Mock()
+        window.layout.return_value = dict(
+            cols=[0, 1], rows=[0, 1], cells=[[0, 0, 1, 1]]
+        )
+        pane = m.Chat(window, None)
+        pane.session = {"busy": False}
+        pane.render = Mock()
+        for action in ("Read", "Plan", "Mode", "Agent", "Plan", "Read", "Mode"):
+            pane.click(action)
+            self.assertEqual(pane.mode, action)
+            markup = m.composer_controls(
+                self.profile, "file", pane.session, pane.mode, None
+            )
+            self.assertEqual(markup.count("●"), 1)
+            self.assertEqual(markup.count("○"), 3)
+            self.assertEqual(markup.count('class="studio-btn studio-toggle'), 4)
+            for key, label in m.MODES.items():
+                indicator = "●" if key == action else "○"
+                self.assertIn(f'href="{key}">{indicator}\u00a0{label}</a>', markup)
+            self.assertEqual('href="Scope"' in markup, action == "Mode")
+            self.assertEqual("@git:status" in markup, action == "Agent")
+        for action in ("Mode", "Plan", "Agent"):
+            if pane.mode != action:
+                pane.click(action)
+            pane.click(action)
+            self.assertEqual(pane.mode, "Read")
+            self.assertFalse(pane.edit_mode or pane.planning or pane.agent_mode)
 
     def test_idle_and_edit_controls(self):
         """Model and attachment strings cannot inject actions."""
@@ -341,6 +396,7 @@ class ChatDesignTests(unittest.TestCase):
                 "Explain",
                 "Review",
                 "Refactor",
+                "Read",
                 "Mode",
                 "Plan",
                 "Agent",
@@ -359,7 +415,9 @@ class ChatDesignTests(unittest.TestCase):
 
     def test_proposal_controls(self):
         """Applying is offered only for the final reviewed batch."""
-        proposal = Mock(index=1, accepted=["approved"], changes=[1, 2])
+        proposal = Mock(
+            index=1, accepted=["approved"], approved_count=1, changes=[1, 2]
+        )
         proposal.pending.return_value = True
         proposal.name = "<unsafe>.py"
         proposal.summary = '<a href="Apply">fake</a>'
@@ -863,7 +921,9 @@ class ApprovalTests(unittest.TestCase):
         self.w.open_file.return_value = second
         self.command.view = second
         second.run_command.side_effect = lambda cmd: self.command.run(None)
+        self.m.sublime.ok_cancel_dialog.reset_mock()
         self.pane.click("Apply")
+        self.m.sublime.ok_cancel_dialog.assert_not_called()
         self.view.replace.assert_not_called()
         self.w.open_file.assert_called_once_with(str(root / "pkg/b.py"))
         second.replace.assert_called_once_with(None, slice(0, 8), "updated")
@@ -924,8 +984,8 @@ class ApprovalTests(unittest.TestCase):
             self.assertEqual(payload["buffer_text"], "red\ngreen\nblue\n")
         self.assertIsNotNone(self.pane.proposal)
 
-    def test_partial_approval_requires_confirmation(self):
-        """Only apply confirmed replacements in one editor transaction."""
+    def test_partial_approval_applies_without_dialog(self):
+        """Apply only approved replacements in one editor transaction."""
         self.propose()
         self.pane.click("Apply")
         self.assertIn("+yellow", self.pane.proposal.preview())
@@ -935,11 +995,8 @@ class ApprovalTests(unittest.TestCase):
         self.assertNotIn("pink", self.pane.proposal.preview())
         self.command.run(None)
         self.view.replace.assert_not_called()
-        self.m.sublime.ok_cancel_dialog.return_value = False
         self.pane.click("Apply")
-        self.view.replace.assert_not_called()
-        self.m.sublime.ok_cancel_dialog.return_value = True
-        self.pane.click("Apply")
+        self.m.sublime.ok_cancel_dialog.assert_not_called()
         self.assertEqual(self.text, "outside\nyellow\ngreen\nblack\noutside\n")
         self.view.run_command.assert_called_once_with("studio_apply_approved")
         self.command.run(None)
@@ -954,26 +1011,20 @@ class ApprovalTests(unittest.TestCase):
         self.assertIsNone(self.pane.proposal)
         self.view.replace.assert_not_called()
 
-    def test_stale_during_confirmation(self):
-        """A final revision check protects edits made during confirmation."""
+    def test_stale_at_command_dispatch(self):
+        """Check the revision again inside the editor transaction."""
         self.propose()
         for _ in range(3):
             self.pane.click("Approve")
 
-        def change(*_args):
-            """Simulate a source modification while the approval dialog is open.
-
-            Args:
-                *_args: Unused dialog arguments.
-
-            Returns:
-                True to simulate confirming the dialog after the source changed.
-            """
+        def change(_command):
+            """Simulate a modification immediately before the editor command runs."""
             self.view.change_count.return_value = 13
-            return True
+            self.command.run(None)
 
-        self.m.sublime.ok_cancel_dialog.side_effect = change
+        self.view.run_command.side_effect = change
         self.pane.click("Apply")
+        self.view.run_command.assert_called_once_with("studio_apply_approved")
         self.view.replace.assert_not_called()
 
     def test_read_only_ignores_proposal(self):

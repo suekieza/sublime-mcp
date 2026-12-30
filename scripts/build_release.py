@@ -1,10 +1,43 @@
-"""Build a source or Windows archive from source, without local settings or environments."""
+"""Build source and Windows archives without local settings or environments."""
 
 import argparse
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def source_files():
+    """Collect runtime, UI and test sources without traversing dependency trees."""
+    for name in (
+        "Install-Assistant.cmd",
+        "Install-Assistant.sh",
+        "Update-Assistant-UI.cmd",
+        "README.md",
+        "docs/images/assistant-ui-concept.png",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "pyproject.toml",
+        "assistant.py",
+        "server.py",
+        "scripts/capture_assistant_ui.sh",
+        "assistant_ui/README.md",
+        "assistant_ui/Run-Demo.cmd",
+        "assistant_ui/build.mjs",
+        "assistant_ui/manager/feather.ico",
+        "assistant_ui/package.json",
+        "assistant_ui/package-lock.json",
+        "assistant_ui/tsconfig.json",
+    ):
+        yield ROOT / name
+    for folder in ("sublime_mcp", "plugins/sublime_text", "scripts", "tests"):
+        yield from sorted((ROOT / folder).glob("*.py"))
+    ui = ROOT / "assistant_ui"
+    yield from sorted((ui / "host").glob("*.py"))
+    yield from sorted((ui / "tests").glob("*.mjs"))
+    for folder in ("src", "demo", "manager"):
+        for extension in ("ts", "tsx", "css"):
+            yield from sorted((ui / folder).glob("*." + extension))
 
 
 def build(wheels=None):
@@ -19,21 +52,6 @@ def build(wheels=None):
     Raises:
         ValueError: The wheel directory is empty or archive verification fails.
     """
-    sources = [
-        ROOT / name
-        for name in (
-            "Install-Assistant.cmd",
-            "Install-Assistant.sh",
-            "README.md",
-            "requirements.txt",
-            "requirements-dev.txt",
-            "pyproject.toml",
-            "assistant.py",
-            "server.py",
-        )
-    ]
-    for folder in ("sublime_mcp", "plugins/sublime_text", "scripts", "tests"):
-        sources.extend(sorted((ROOT / folder).glob("*.py")))
     output = ROOT / "build"
     output.mkdir(exist_ok=True)
     filename = (
@@ -44,7 +62,7 @@ def build(wheels=None):
     target = output / filename
     temp = target.with_suffix(".tmp")
     with ZipFile(temp, "w", compression=ZIP_DEFLATED) as archive:
-        for path in sources:
+        for path in source_files():
             archive.write(
                 path, "Sublime-Assistant/" + path.relative_to(ROOT).as_posix()
             )

@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import messagebox, scrolledtext, simpledialog
 
 from sublime_mcp.assistant import commit_draft, diff_pages
-from sublime_mcp.widgets import bg, control, font, ink, label, row, surface
+from sublime_mcp.merge_widgets import bg, control, font, ink, label, row, surface
 
 
 class ToolDialog:
