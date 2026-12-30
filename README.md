@@ -11,10 +11,12 @@ and Sublime Merge. macOS and Linux setup is experimental.
 
 ## Text Assistant
 
-On Windows, the [WebView2 companion](assistant_ui/README.md) opens beside Sublime
-Text without adding editor groups. Choose **Text Assistant: Open Chat** in the
+The optional [desktop companion](assistant_ui/README.md) opens in a separate
+window on Windows, macOS and Linux (Ubuntu and Rocky Linux). Without the
+desktop build, chat opens in Sublime Text split views.
+Choose **Text Assistant: Open Chat** in the
 Command Palette or press **Ctrl+Alt+Space** to open it or
-attach the active selection. **Float** releases the window and **Dock** moves
+attach the active selection. On Windows, **Float** releases the window and **Dock** moves
 it back beside Sublime. Select **Edit** before using **Refactor**. Approve or
 skip each change. You can send another request before applying. Follow-ups
 use the approved version, while your editor still shows the original text.
@@ -33,9 +35,9 @@ settings before sending code that needs to stay local.
 ## Assistant Manager
 
 Open **Text Assistant: Manager** from the Sublime Text Command Palette, choose
-**Settings → Open Assistant Manager** in the Windows companion, or click
-**Manager** in the native Text or Merge assistant. On Windows the
-[WebView2 dashboard](assistant_ui/README.md) opens in a separate window.
+**Settings → Open Assistant Manager** in the desktop companion, or click
+**Manager** in the native Text or Merge assistant. The optional
+[dashboard](assistant_ui/README.md) opens in a separate window.
 Installations without the desktop build use the native manager.
 
 In **Providers**, choose a provider and model, then select **Save provider**.
@@ -75,7 +77,8 @@ outgoing context outside Local only mode. It can miss sensitive information
 or flag examples. Review attachments before sending. Environment variables take
 precedence for provider credentials. On Windows, **API Credentials → Set Key**
 saves a key for a built-in provider in Windows Credential Manager. Use **Edit Key**
-to replace or remove it. Compatible endpoints use only their own environment
+to replace or remove it. On macOS and Linux, **Details** shows which environment
+variable to set before launching Sublime. Compatible endpoints use only their own environment
 variable. Saved key values are never sent back to the dashboard.
 
 | Mode | What the assistant can do |
@@ -231,6 +234,9 @@ The installer writes both Sublime packages under ~/Library/Application Support
 on macOS or the XDG configuration directory on Linux. Restart both apps and
 search the command palette for Assistant. macOS uses Control+Option+Space.
 If a system shortcut intercepts the keys, use the command palette.
+
+For the floating Text Assistant and Manager dashboard, follow the
+[macOS and Linux desktop setup](assistant_ui/README.md#macos-and-linux).
 Desktop apps need access to Git and any selected provider credentials.
 
 For portable installations, use Preferences > Browse Packages and copy the
@@ -282,7 +288,7 @@ back manually if needed. Backups persist until you remove them. List refs with
 
 | Location | Purpose |
 | --- | --- |
-| [`assistant_ui/`](assistant_ui/README.md) | React assistant, Windows host, offline demo and browser tests |
+| [`assistant_ui/`](assistant_ui/README.md) | React assistant and manager, desktop hosts, offline demo and UI tests |
 | `plugins/sublime_text/` | Sublime Text bridge and chat plugin copied during setup |
 | `sublime_mcp/` | MCP server, read-only review server, providers, workspace tools and Merge modules |
 | `scripts/` | Installer, packaging, native UI capture and integration checks |
@@ -296,7 +302,7 @@ Python package. The installer generates Merge commands and shortcuts.
 
 Run `python scripts/build_release.py` for a source ZIP. The archives include
 the UI sources and lockfile. Follow the [desktop setup](assistant_ui/README.md)
-to build the optional Windows companion after extraction. To include offline
+to build the optional desktop companion after extraction. To include offline
 dependencies, prepare the Windows x64 wheels as described above and run
 `python scripts/build_release.py --wheelhouse wheelhouse`.
 
@@ -482,8 +488,14 @@ python -m pylint assistant.py server.py plugins/sublime_text/StudioAssistant.py 
 python -m unittest discover
 ```
 
-Run `python -m black .` to apply formatting. CI tests clean installs on
-Windows, Linux and macOS with Python 3.11 through 3.14 on pull requests
+The [assistant workflow](.github/workflows/assistants.yml) runs on pushes,
+pull requests and manual dispatch. It runs Python tests, builds and tests the
+React pages, then opens both desktop windows with offline data on Ubuntu 24.04,
+Rocky Linux 9 (container), macOS and Windows. Linux uses offscreen Qt.
+It does not require Sublime, provider accounts or API keys.
+
+Run `python -m black .` to apply formatting. CI also tests clean installs on
+Windows, Ubuntu and macOS with Python 3.11 through 3.14 on pull requests
 and pushes to main. Formatting and lint checks run on Python 3.13. Pylint requires at least 9.5/10
 and fails on errors or fatal diagnostics regardless of score.
 

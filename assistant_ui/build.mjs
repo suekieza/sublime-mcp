@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 
 const output = new URL("../build/assistant_ui/", import.meta.url);
@@ -24,6 +25,9 @@ for (const [name, entry, stylesheet] of [
   const css = (name === "manager" ? "" : base) + (await readFile(stylesheet, "utf8"));
   const title = name === "manager" ? "Assistant Manager" : "Text Assistant";
   const page = new URL(name + ".html", output);
+  // Only the exact bundled script may run inline.
+  const code = script.text.replace(/<\/script/gi, "<\\/script");
+  const hash = createHash("sha256").update(code).digest("base64");
   await writeFile(
     page,
     `<!DOCTYPE html>
@@ -31,12 +35,12 @@ for (const [name, entry, stylesheet] of [
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${title}${name === "demo" ? " · Offline preview" : ""}</title>
 <style>${css}</style>
 </head>
 <body><div id="root"></div>
-<script>${script.text.replace(/<\/script/gi, "<\\/script")}</script>
+<script>${code}</script>
 </body></html>`,
   );
   console.log(page.pathname);

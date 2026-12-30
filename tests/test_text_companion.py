@@ -1,6 +1,9 @@
 """Desktop transport tests using the same editable view as native review."""
 
 import json
+import os
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -28,7 +31,7 @@ class CompanionTests(unittest.TestCase):
         return event
 
     def test_host_launch_path(self):
-        """Resolve the live Windows host against the checkout, even from another project."""
+        """Use a window handle and Windows process flags only on Windows."""
         root = Path(__file__).resolve().parents[1]
         host = root / "assistant_ui" / "host" / "companion.py"
         self.assertTrue(host.is_file())
@@ -43,6 +46,33 @@ class CompanionTests(unittest.TestCase):
         ):
             self.pane.open()
         self.assertEqual(launch.call_args.args[0][:3], ["python", "-I", str(host)])
+        if os.name == "nt":
+            self.editor.w.hwnd.assert_called_once_with()
+            self.assertEqual(launch.call_args.args[0][-1], "dock")
+            self.assertEqual(launch.call_args.kwargs["creationflags"], 0x08000000)
+        else:
+            self.editor.w.hwnd.assert_not_called()
+            self.assertEqual(len(launch.call_args.args[0]), 3)
+            self.assertEqual(launch.call_args.kwargs["creationflags"], 0)
+
+    def test_optional_desktop_install(self):
+        """Keep the native chat until both the page and renderer are installed."""
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "repo [test]"
+        for name in (self.m.DESKTOP_HOST, self.m.DESKTOP_PAGE):
+            path = root / name
+            path.parent.mkdir(parents=True)
+            path.touch()
+        self.assertFalse(self.m.desktop_available(str(root)))
+        lib = "Lib" if os.name == "nt" else "lib/python3.12"
+        site = root / ".venv" / lib / "site-packages"
+        (site / "webview").mkdir(parents=True)
+        if sys.platform == "linux":
+            self.assertFalse(self.m.desktop_available(str(root)))
+            (site / "qtpy").mkdir()
+            (site / "PySide6").mkdir()
+        self.assertTrue(self.m.desktop_available(str(root)))
+        (root / self.m.DESKTOP_PAGE).unlink()
+        self.assertFalse(self.m.desktop_available(str(root)))
 
     def test_drafts_and_stale_controls(self):
         """Late keystrokes cannot replace another chat's draft."""

@@ -1,4 +1,4 @@
-"""WebView2 companion. Only the parent Sublime process can feed it state."""
+"""Desktop companion. Only the parent Sublime process can feed it state."""
 
 import ctypes
 import json
@@ -9,15 +9,12 @@ import threading
 from pathlib import Path
 
 import webview
-import win32con as flags
-import win32gui as gui
 
 # Sublime launches this script with -I. Load the sibling desktop helper from
 # the installed checkout, independent of the active project's working directory.
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from docking import Dock
-from window import APP_NAME, BUILD_DIR, enable_spelling_menu
+from window import APP_NAME, BUILD_DIR, enable_spelling_menu, page_html, renderer
 
 PAGE = BUILD_DIR / "assistant.html"
 
@@ -49,11 +46,11 @@ class Bridge:
 
 def main():
     """Exit when the plugin closes its pipe, including on plugin reload."""
-    editor = int(sys.argv[1])
+    gui_name = renderer()
     bridge = Bridge()
     window = webview.create_window(
         APP_NAME,
-        html=PAGE.read_text(encoding="utf8"),
+        html=page_html(PAGE),
         js_api=bridge,
         width=730,
         height=min(890, webview.screens[0].height - 90),
@@ -79,6 +76,21 @@ def main():
 
     def monitor():
         window.events.shown.wait()
+        if os.name != "nt":
+            while not done.wait(0.15):
+                if focus.is_set():
+                    focus.clear()
+                    window.restore()
+                    window.show()
+            if not window.events.closed.is_set():
+                window.destroy()
+            return
+
+        import win32con as flags
+        import win32gui as gui
+        from docking import Dock
+
+        editor = int(sys.argv[1])
         # DWM reports physical pixels. Use matching coordinates on this docking
         # thread even when the two monitors have different scaling settings.
         set_dpi = getattr(ctypes.windll.user32, "SetThreadDpiAwarenessContext", None)
@@ -116,9 +128,10 @@ def main():
                 window.destroy()
 
     threading.Thread(target=read, daemon=True).start()
-    window.events.before_show += enable_spelling_menu
+    if os.name == "nt":
+        window.events.before_show += enable_spelling_menu
     window.events.closed += done.set
-    webview.start(monitor, gui="edgechromium")
+    webview.start(monitor, gui=gui_name)
 
 
 if __name__ == "__main__":

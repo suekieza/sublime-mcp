@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 import httpx
 
 from sublime_mcp import agents, assistant, credentials, manager, privacy, providers
+from sublime_mcp import manager_dashboard
 from sublime_mcp.manager_dashboard import Dashboard
 from tests.test_text_chat import plugin
 
@@ -26,6 +27,37 @@ class ManagerTests(unittest.TestCase):
         self.enterContext(
             patch.object(providers, "CONFIG", self.root / "provider.json")
         )
+
+    def test_desktop_backends(self):
+        """Select the installed renderer and keep the Tk fallback for missing packages."""
+        page = self.root / "manager.html"
+        installed = {"webview"}
+        with (
+            patch.object(manager_dashboard, "PAGE", page),
+            patch(
+                "importlib.util.find_spec",
+                side_effect=lambda name: name if name in installed else None,
+            ),
+            patch("sys.platform", "linux"),
+        ):
+            page.touch()
+            self.assertFalse(manager_dashboard.available())
+            installed.update(("PySide6", "qtpy"))
+            self.assertTrue(manager_dashboard.available())
+            installed.remove("PySide6")
+            with patch("sys.platform", "darwin"):
+                self.assertTrue(manager_dashboard.available())
+                page.unlink()
+                self.assertFalse(manager_dashboard.available())
+
+    def test_environment_only_credentials(self):
+        """Avoid offering Windows credential storage on other desktops."""
+        with patch.object(credentials, "win32cred", None):
+            api = Dashboard({"name": "Codex"})
+            self.assertFalse(api.initial()["canStoreKeys"])
+            self.assertIn(
+                "error", api.perform("credential", {"name": "OpenAI", "key": "test"})
+            )
 
     def test_dashboard_provider_and_local_test(self):
         """Test a local model without changing the saved provider or sending secrets."""

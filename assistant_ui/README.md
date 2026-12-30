@@ -1,27 +1,64 @@
-# Text Assistant
+# Text Assistant and Assistant Manager
+
+Install the [Sublime integration](../README.md#install) first. Both
+optional desktop windows use the checkout's Python environment and Node.js 22
+for the frontend build. Run the setup commands from the repository root.
+
+| System | Desktop renderer | Text Assistant window |
+| --- | --- | --- |
+| Windows | Microsoft Edge WebView2 | Docked or floating |
+| macOS | Cocoa and WebKit | Floating |
+| Ubuntu and Rocky Linux | Qt WebEngine through PySide6 | Floating |
 
 ## Windows setup
 
-After installing the normal Sublime Text integration, use a Windows machine
-with WebView2 and Node.js 22. Run these commands from the checkout root.
+Install the WebView2 runtime if it is missing.
 
 ```powershell
-.venv/Scripts/python.exe -m pip install pywebview==6.2.1
+.venv/Scripts/python.exe -m pip install -r assistant_ui/requirements.txt
 npm.cmd --prefix assistant_ui ci
 npm.cmd --prefix assistant_ui run build
 .venv/Scripts/python.exe scripts/install_assistant.py update-text
 ```
 
-Press **Ctrl+Alt+Space** in Sublime to open the live assistant. The plugin
+## macOS and Linux
+
+Use a graphical desktop. On Linux the Qt wheels also need system libraries
+for the display server, OpenGL and audio. For an X11 desktop, install any
+missing dependencies with the command for your distribution.
+
+```sh
+# Ubuntu 24.04
+sudo apt install libxkbfile1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 \
+  libxkbcommon-x11-0 libgl1 libegl1 libopengl0 libnss3 libasound2t64
+
+# Rocky Linux 9
+sudo dnf install libxkbfile xcb-util-cursor xcb-util-wm xcb-util-keysyms \
+  libxkbcommon-x11 libglvnd-glx libglvnd-egl libglvnd-opengl nss alsa-lib
+```
+
+On macOS or Linux, install the optional renderer and build both pages.
+
+```sh
+.venv/bin/python -m pip install -r assistant_ui/requirements.txt
+npm --prefix assistant_ui ci
+npm --prefix assistant_ui run build
+.venv/bin/python scripts/install_assistant.py update-text
+```
+
+## Launch and update
+
+Press **Ctrl+Alt+Space** (**Control+Option+Space** on macOS) in Sublime. The plugin
 starts `assistant_ui/host/companion.py` using the checkout's Python environment
 and loads `build/assistant_ui/assistant.html`. Keep these files in place. No
 Node process or listening web server runs during chat.
 
-After frontend changes, run `npm.cmd --prefix assistant_ui run build` and
+After frontend changes, run `npm --prefix assistant_ui run build` and
 reopen the companion. Changes to the Python host take effect on reopening.
 If the Sublime plugin also changed, finish any reviews and close the companion
-before running `Update-Assistant-UI.cmd` at the repository root. This rebuilds
-the pages when npm and the UI dependencies are available, then updates the plugin.
+before running the platform's `update-text` command again. On Windows,
+`Update-Assistant-UI.cmd` combines both steps when npm and the UI dependencies
+are available.
 
 ## Source layout
 
@@ -29,18 +66,20 @@ the pages when npm and the UI dependencies are available, then updates the plugi
 | --- | --- |
 | `src/` | Live React entry point, typed editor messages, edit review and shared components |
 | `manager/` | Assistant Manager dashboard, provider forms and diagnostics |
-| `host/` | WebView2 companion, Windows docking, shared window settings and demo launcher |
+| `host/` | pywebview companion, Windows docking, shared window settings and demo launcher |
 | `demo/` | Standalone React example, sample editor and scripted replies |
-| `tests/` | Browser checks for the assistant, manager and offline demo |
+| `tests/` | Browser checks for both pages and the offline demo, plus desktop smoke tests |
 
 ## Assistant Manager
 
-Open **Settings → Open Assistant Manager** or run
-`.venv/Scripts/python.exe assistant.py --manager` from the repository root.
+Open **Settings → Open Assistant Manager** or activate the virtual environment
+and run `python assistant.py --manager` from the repository root.
 Both Text and Merge use the same dashboard. The Python bridge in
 `sublime_mcp/manager_dashboard.py` loads `build/assistant_ui/manager.html`
 and returns the saved provider to the calling application when you close it.
-The native Tk manager remains available without the Windows build.
+The native Tk manager remains available without the desktop build.
+On Linux and macOS use **API Credentials → Details** to find the environment
+variable for each provider. Saving keys in Credential Manager requires Windows.
 
 ## Using the companion
 
@@ -59,13 +98,13 @@ saved default and starts a new chat. Use Settings to open Assistant Manager
 or choose **Help** to open the [project README](https://github.com/suekieza/sublime-mcp/blob/main/README.md)
 on GitHub in your default browser.
 
-Docking can resize Sublime's outer window. Floating or closing restores the
+On Windows, docking can resize Sublime's outer window. Floating or closing restores the
 original placement if you haven't moved or resized Sublime yourself. When
 there is too little space to dock, the assistant floats. Set
 `"dock_assistant": false` to start floating or `"desktop_ui": false` to use
 native views in `Packages/User/StudioAssistant.sublime-settings`. Close the
-companion before switching. Other platforms and installations without the
-frontend build or pywebview use the native views.
+companion before switching. Installations without the frontend build or
+the optional renderer use the native views.
 
 ## Offline preview
 
@@ -98,7 +137,14 @@ npm test
 ```
 
 The build produces three self-contained HTML files in the repository's `build/assistant_ui`
-directory. Tests use installed Microsoft Edge in headless mode. Set
-`BROWSER_CHANNEL=chrome` to use an installed Chrome instead.
+directory. Tests default to headless Microsoft Edge. For Linux or macOS, use
+`npx --no-install playwright-core install chromium --no-shell` and
+`BROWSER_CHANNEL=chromium npm test`. An installed Chrome also works with
+`BROWSER_CHANNEL=chrome`.
+
+To check the desktop renderers, activate the virtual environment and run
+`python -m assistant_ui.tests.smoke` from the repository root after building.
+Each window opens with offline data and closes after the rendered heading
+reaches Python through the bridge.
 
 The demo floats independently and cannot access Sublime.

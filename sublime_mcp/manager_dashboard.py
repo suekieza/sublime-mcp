@@ -1,4 +1,4 @@
-"""Windows Assistant Manager window and its local WebView2 message interface."""
+"""Assistant Manager window and its local pywebview message interface."""
 
 import ctypes
 import importlib.util
@@ -19,10 +19,11 @@ PAGE = ROOT / "build" / "assistant_ui" / "manager.html"
 
 def available():
     """Keep the native manager available for installations without the UI build."""
-    return (
-        os.name == "nt"
-        and PAGE.is_file()
-        and importlib.util.find_spec("webview") is not None
+    packages = (
+        ("webview", "qtpy", "PySide6") if sys.platform == "linux" else ("webview",)
+    )
+    return PAGE.is_file() and all(
+        importlib.util.find_spec(name) is not None for name in packages
     )
 
 
@@ -48,6 +49,7 @@ class Dashboard:
             "modes": privacy.MODES,
             "policy": privacy.mode(),
             "credentials": manager.credential_status(),
+            "canStoreKeys": credentials.win32cred is not None,
         }
 
     def progress(self):
@@ -122,12 +124,14 @@ class Dashboard:
 def open_window(profile):
     """Run the dashboard on its own process's main thread."""
     import webview  # pylint: disable=import-error
+    from assistant_ui.host.window import page_html, renderer
 
     bridge = Dashboard(profile)
+    gui_name = renderer()
     screen = webview.screens[0]
     window = webview.create_window(
         "Assistant Manager",
-        html=PAGE.read_text(encoding="utf8"),
+        html=page_html(PAGE),
         js_api=bridge,
         width=min(1460, screen.width - 64),
         height=min(820, screen.height - 88),
@@ -157,15 +161,17 @@ def open_window(profile):
             return False
         return True
 
-    window.events.before_show += theme
     window.events.closing += closing
-    icon = ROOT / "assistant_ui" / "manager" / "feather.ico"
-    webview.start(gui="edgechromium", icon=str(icon))
+    icon = None
+    if os.name == "nt":
+        window.events.before_show += theme
+        icon = str(ROOT / "assistant_ui" / "manager" / "feather.ico")
+    webview.start(gui=gui_name, icon=icon)
     return bridge._profile
 
 
 def from_merge(parent, profile):
-    """Keep Tk responsive while WebView2 owns a separate process and UI thread."""
+    """Keep Tk responsive while pywebview owns a separate process and UI thread."""
     import tkinter as tk
     from tkinter import messagebox
 
@@ -194,12 +200,20 @@ def from_merge(parent, profile):
 
     pinned = parent.attributes("-topmost")
     parent.attributes("-topmost", False)
-    parent.attributes("-disabled", True)
+    if os.name == "nt":
+        parent.attributes("-disabled", True)
+    else:
+        # Tk's -disabled attribute is Windows-only. Prevent a second manager
+        # from starting while the first one owns the profile.
+        parent.withdraw()
     try:
         parent.after(100, poll)
         parent.wait_variable(done)
     finally:
-        parent.attributes("-disabled", False)
+        if os.name == "nt":
+            parent.attributes("-disabled", False)
+        else:
+            parent.deiconify()
         parent.attributes("-topmost", pinned)
     if not result or result[0] is None:
         messagebox.showerror(

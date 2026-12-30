@@ -1,7 +1,8 @@
-"""Sublime Text assistant with a Windows companion and a native chat fallback."""
+"""Sublime Text assistant with a desktop companion and a native chat fallback."""
 
 import copy
 import difflib
+import glob
 import hashlib
 import html
 import json
@@ -10,6 +11,7 @@ import queue
 import re
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -3151,17 +3153,19 @@ class DesktopChat(Chat):
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
         root = settings.get("root")
         python = assistant_command(root)[0]
+        command = [python, "-I", os.path.join(root, DESKTOP_HOST)]
+        if os.name == "nt":
+            command.extend(
+                [
+                    str(self.window.hwnd()),
+                    "dock" if settings.get("dock_assistant", True) else "float",
+                ]
+            )
         self.process = subprocess.Popen(
-            [
-                python,
-                "-I",
-                os.path.join(root, DESKTOP_HOST),
-                str(self.window.hwnd()),
-                "dock" if settings.get("dock_assistant", True) else "float",
-            ],
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            creationflags=0x08000000,
+            creationflags=0x08000000 if os.name == "nt" else 0,
         )
         for target in (self.write_states, self.read_actions):
             threading.Thread(target=target, daemon=True).start()
@@ -3199,7 +3203,7 @@ class DesktopChat(Chat):
         self.close()
         if exit_code:
             sublime.error_message(
-                "Text Assistant window exited ({}). Check WebView2 or set desktop_ui to false "
+                "Text Assistant window exited ({}). Check pywebview or set desktop_ui to false "
                 "in StudioAssistant.sublime-settings.".format(exit_code)
             )
 
@@ -3478,6 +3482,29 @@ class StudioManagerCommand(sublime_plugin.WindowCommand):
             sublime.error_message(str(exc))
 
 
+def desktop_available(root):
+    """Check the backend venv without importing its modules into Sublime."""
+    if not root or not all(
+        os.path.isfile(os.path.join(root, path))
+        for path in (DESKTOP_PAGE, DESKTOP_HOST)
+    ):
+        return False
+    venv = os.path.join(root, ".venv")
+    if os.name == "nt":
+        sites = [os.path.join(venv, "Lib", "site-packages")]
+    else:
+        sites = glob.glob(
+            os.path.join(glob.escape(venv), "lib", "python3.*", "site-packages")
+        )
+    packages = (
+        ("webview", "qtpy", "PySide6") if sys.platform == "linux" else ("webview",)
+    )
+    return any(
+        all(os.path.isdir(os.path.join(site, name)) for name in packages)
+        for site in sites
+    )
+
+
 class StudioAssistantCommand(sublime_plugin.WindowCommand):
     """Open the assistant or update the source attached to an existing pane."""
 
@@ -3493,16 +3520,7 @@ class StudioAssistantCommand(sublime_plugin.WindowCommand):
             return
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
         root = settings.get("root") or ""
-        desktop = (
-            os.name == "nt"
-            and settings.get("desktop_ui", True)
-            and root
-            and os.path.isfile(os.path.join(root, DESKTOP_PAGE))
-            and os.path.isfile(os.path.join(root, DESKTOP_HOST))
-            and os.path.isdir(
-                os.path.join(root, ".venv", "Lib", "site-packages", "webview")
-            )
-        )
+        desktop = settings.get("desktop_ui", True) and desktop_available(root)
         pane = (DesktopChat if desktop else Chat)(self.window, source)
         panes[self.window.id()] = pane
         try:

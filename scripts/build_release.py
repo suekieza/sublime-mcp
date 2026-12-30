@@ -27,6 +27,7 @@ def source_files():
         "assistant_ui/manager/feather.ico",
         "assistant_ui/package.json",
         "assistant_ui/package-lock.json",
+        "assistant_ui/requirements.txt",
         "assistant_ui/tsconfig.json",
     ):
         yield ROOT / name
@@ -35,6 +36,7 @@ def source_files():
     ui = ROOT / "assistant_ui"
     yield from sorted((ui / "host").glob("*.py"))
     yield from sorted((ui / "tests").glob("*.mjs"))
+    yield from sorted((ui / "tests").glob("*.py"))
     for folder in ("src", "demo", "manager"):
         for extension in ("ts", "tsx", "css"):
             yield from sorted((ui / folder).glob("*." + extension))

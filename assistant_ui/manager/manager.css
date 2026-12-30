@@ -365,7 +365,7 @@ dialog header {
 }
 .report-actions {
   display: grid;
-  grid-template-columns: 1.73fr 1.47fr 1fr;
+  grid-template-columns: 1.8fr 1.47fr 0.93fr;
   margin: 2.5vh 0.66rem 2.25vh;
   gap: 0.7rem;
   font-size: 0.91em;
@@ -466,7 +466,7 @@ details {
   justify-content: space-between;
 }
 .setup .tabs button {
-  padding-inline: 1.28em;
+  padding-inline: 0.98em;
 }
 .setup [aria-selected="true"] svg {
   color: var(--amber);

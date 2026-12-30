@@ -28,7 +28,9 @@ class RuntimeTests(unittest.TestCase):
             "sublime_mcp/manager_dashboard.py",
             "assistant_ui/demo/Demo.tsx",
             "assistant_ui/package-lock.json",
+            "assistant_ui/requirements.txt",
             "assistant_ui/tests/assistant.test.mjs",
+            "assistant_ui/tests/smoke.py",
             "docs/images/assistant-ui-concept.png",
         ):
             self.assertIn(name, files)

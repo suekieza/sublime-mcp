@@ -1,0 +1,90 @@
+name: Text Assistant and Assistant Manager
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assistants:
+    name: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Ubuntu 24.04
+            runner: ubuntu-24.04
+          - platform: Rocky Linux 9
+            runner: ubuntu-24.04
+            image: rockylinux/rockylinux:9
+          - platform: macOS
+            runner: macos-15
+          - platform: Windows
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 20
+    steps:
+      - name: Install Rocky Linux runtime and graphical libraries
+        if: matrix.image
+        run: |
+          dnf install -y git python3.12 python3.12-pip python3.12-tkinter \
+            gtk3 nss alsa-lib mesa-libgbm libglvnd-glx libglvnd-egl libglvnd-opengl \
+            libxkbcommon-x11 libXtst libXdamage libXrandr libXcomposite \
+            libxkbfile xcb-util-cursor xcb-util-wm xcb-util-keysyms \
+            liberation-sans-fonts liberation-mono-fonts
+          dnf module install -y nodejs:22/common
+      - name: Install Ubuntu Qt libraries
+        if: runner.os == 'Linux' && !matrix.image
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libxkbfile1 libxcb-cursor0 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxkbcommon-x11-0 libopengl0
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        if: ${{ !matrix.image }}
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        if: ${{ !matrix.image }}
+        with:
+          node-version: 22
+      # Installer and plugin tests launch the checkout's own interpreter.
+      - name: Create the checkout environment on Linux and macOS
+        if: runner.os != 'Windows'
+        run: |
+          python3.12 -m venv .venv
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      - name: Create the checkout environment on Windows
+        if: runner.os == 'Windows'
+        run: |
+          python -m venv .venv
+          "$env:GITHUB_WORKSPACE\.venv\Scripts" >> $env:GITHUB_PATH
+      - name: Install backend and optional desktop dependencies
+        run: python -m pip install -r requirements.txt -r assistant_ui/requirements.txt
+      - name: Test backend, editor integration and manager
+        run: python -m unittest discover -v
+      - name: Install frontend dependencies
+        working-directory: assistant_ui
+        run: npm ci
+      - name: Install matching Chromium for Playwright
+        if: runner.os != 'Windows'
+        working-directory: assistant_ui
+        run: npx --no-install playwright-core install chromium --no-shell
+      - name: Build and test chat, edit review, manager and offline demo
+        working-directory: assistant_ui
+        env:
+          BROWSER_CHANNEL: ${{ runner.os == 'Windows' && 'msedge' || 'chromium' }}
+        run: npm test
+      - name: Render both desktop windows and exercise the Python bridges
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QTWEBENGINE_CHROMIUM_FLAGS: --disable-gpu
+          # The disposable Rocky container runs as root.
+          QTWEBENGINE_DISABLE_SANDBOX: ${{ matrix.image && '1' || '0' }}
+        run: python -m assistant_ui.tests.smoke
