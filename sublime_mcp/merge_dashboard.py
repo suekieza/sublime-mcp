@@ -107,7 +107,10 @@ def comparison(project, fields, ref):
                 "Tracking branch unavailable. Fetch in Merge and check the upstream."
             )
         else:
-            reason = "No upstream. Choose a tracking branch in Merge to see incoming and outgoing commits."
+            reason = (
+                "No upstream. Choose a tracking branch in Merge "
+                "to see incoming and outgoing commits."
+            )
         return dict(result, reason=reason)
     ahead, behind = (abs(int(n)) for n in counts.split())
     return dict(result, ahead=ahead, behind=behind, ref=selected or "@{upstream}")
@@ -258,7 +261,11 @@ class MergeBridge:
 
 def open_window(repo, ready=None, view=None, ref=None):
     """Use the same renderer, editing menu and icon as the other assistants."""
-    import webview
+    try:
+        import webview
+    except ImportError:
+        # Only the optional desktop installation includes the renderer.
+        return False
 
     gui = renderer()
     bridge = MergeBridge(repo, view, ref)

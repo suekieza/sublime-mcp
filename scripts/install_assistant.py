@@ -89,11 +89,11 @@ def files():
             )
         else:
 
-            def merge_action(caption, *arguments):
+            def merge_action(caption, *arguments, argv=action["args"]["argv"]):
                 """Pass context values as Git arguments, outside the shell alias."""
                 return {
                     "command": "git",
-                    "args": {"argv": [*action["args"]["argv"], *arguments]},
+                    "args": {"argv": [*argv, *arguments]},
                     "caption": caption,
                 }
 
