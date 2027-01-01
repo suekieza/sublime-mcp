@@ -4,13 +4,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from unittest.mock import patch
 
 import webview
 
 from assistant_ui.host import companion
-from sublime_mcp import manager, manager_dashboard
+from sublime_mcp import manager, manager_dashboard, merge_dashboard, server
 
 
 def check_window(title):
@@ -45,6 +46,10 @@ def check_window(title):
                 # Monitor a valid handle without moving any application window.
                 sys.argv[1:] = [str(win32gui.GetDesktopWindow()), "float"]
             companion.main()
+        elif title == "Merge Assistant":
+            with tempfile.TemporaryDirectory() as repo:
+                server.git(repo, "init", "-b", "main")
+                merge_dashboard.open_window(repo)
         else:
             assert manager_dashboard.available()
             with (
@@ -88,6 +93,7 @@ def main():
             if child.poll() is None:
                 child.kill()
     subprocess.run(command + ["Assistant Manager"], check=True, timeout=45)
+    subprocess.run(command + ["Merge Assistant"], check=True, timeout=45)
 
 
 if __name__ == "__main__":

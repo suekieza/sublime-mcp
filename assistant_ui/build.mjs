@@ -10,6 +10,7 @@ for (const [name, entry, stylesheet] of [
   ["assistant", "src/Assistant.tsx", "src/assistant.css"],
   ["demo", "demo/Demo.tsx", "demo/sample.css"],
   ["manager", "manager/Manager.tsx", "manager/manager.css"],
+  ["merge", "merge/Merge.tsx", "merge/merge.css"],
 ]) {
   const {
     outputFiles: [script],
@@ -23,7 +24,8 @@ for (const [name, entry, stylesheet] of [
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const css = (name === "manager" ? "" : base) + (await readFile(stylesheet, "utf8"));
-  const title = name === "manager" ? "Assistant Manager" : "Text Assistant";
+  const title = name === "manager" ? "Assistant Manager" :
+    name === "merge" ? "Merge Assistant" : "Text Assistant";
   const page = new URL(name + ".html", output);
   // Only the exact bundled script may run inline.
   const code = script.text.replace(/<\/script/gi, "<\\/script");

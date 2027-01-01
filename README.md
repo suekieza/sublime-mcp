@@ -129,7 +129,8 @@ and responses may contain code. Unsent drafts stay in memory. Click
 **Local history · On** to disable storage and confirm deletion of the
 workspace's saved copy. Untitled buffers keep separate in-memory sessions.
 
-In Merge, use the AI button in the header and choose **Use provider**.
+In Merge Assistant, open **Assistant Manager** using the gear, then save a
+provider. In the native fallback, use the AI button and choose **Use provider**.
 
 - **Codex** is the initial default. It uses the CLI and read-only review tools.
 - **Ollama** lists models from the local server on port 11434. Start Ollama
@@ -156,7 +157,7 @@ In Merge, use the AI button in the header and choose **Use provider**.
 API keys stay out of the saved settings in `~/.sublime-assistant/provider.json`.
 Assistant sends the question, recent conversation and attached context to the
 selected service. For the HTTP providers, use a selection or Explain, Review
-or Refactor to supply code. These providers cannot call MCP tools. In Merge
+or Refactor to supply code. These providers cannot call MCP tools. In the native Merge fallback,
 tick **Git status** to include branch and modified filenames in chat.
 Commit drafts send the previewed staged changes. Edit proposals require
 valid JSON and still go through review and approval. A failed request never
@@ -424,13 +425,35 @@ applies only approved literal replacements in one Sublime Text command.
 It never invokes Save, Git staging or commit. Your editor's auto-save
 preferences still apply.
 
-In Merge, open a trusted Git checkout first. The shortcut starts a floating
+### Merge Assistant
+
+Open a trusted checkout in Sublime Merge. With the [desktop UI](assistant_ui/README.md)
+built, **Ctrl+Alt+Space** opens **Branch**. To add the new menu entries to an
+existing installation, run `Update-Merge-Assistant.cmd` on Windows or
+`.venv/bin/python scripts/install_assistant.py update-merge` on macOS or Linux.
+
+- Right-click a branch and choose **Assistant: Inspect Branch** to compare it
+  with the current checkout without switching. Click either commit count to
+  see up to 30 commits unique to that side. The panel shows conflicts, active
+  Git operations and staged, unstaged and untracked files. It refreshes from
+  local refs automatically or with F5. Fetch in Merge to update remote refs.
+- Stage files or hunks in Merge. Open the arrow beside **Commit** and choose
+  **Assistant: Draft Commit Message**, or open **Commit draft** in the panel.
+  Check the diff and provider before choosing **Generate draft**. Large diffs
+  are sent in pages. The assistant rechecks the staged changes before sending.
+  Edit the message, choose **Copy message**, then focus Merge, press **Ctrl+9**
+  (**Cmd+9** on macOS) and paste. The assistant never commits. Uncopied edits
+  stay in the window until you close it.
+
+### Native Merge fallback
+
+Without the desktop UI, the shortcut starts a floating
 window. Ask uses the checkout as context. Status, Diff, Staged and Log
 run locally. Safe pull requires confirmation and the running Text bridge.
 It fetches origin and uses the existing safe_checkout checks and recovery
 ref. It can set an upstream if none exists. Close the window to reset chat.
 
-### Merge companion tools
+#### Native companion tools
 
 Close and reopen the companion after updating. The badge refreshes on launch
 and after actions. Green means clean and synchronized, amber means pending

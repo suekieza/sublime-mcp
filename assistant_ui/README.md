@@ -1,6 +1,6 @@
-# Text Assistant and Assistant Manager
+# Text Assistant, Merge Assistant and Assistant Manager
 
-Install the [Sublime integration](../README.md#install) first. Both
+Install the [Sublime integration](../README.md#install) first. The
 optional desktop windows use the checkout's Python environment and Node.js 22
 for the frontend build. Run the setup commands from the repository root.
 
@@ -19,6 +19,7 @@ Install the WebView2 runtime if it is missing.
 npm.cmd --prefix assistant_ui ci
 npm.cmd --prefix assistant_ui run build
 .venv/Scripts/python.exe scripts/install_assistant.py update-text
+.venv/Scripts/python.exe scripts/install_assistant.py update-merge
 ```
 
 ## macOS and Linux
@@ -37,16 +38,22 @@ sudo dnf install libxkbfile xcb-util-cursor xcb-util-wm xcb-util-keysyms \
   libxkbcommon-x11 libglvnd-glx libglvnd-egl libglvnd-opengl nss alsa-lib
 ```
 
-On macOS or Linux, install the optional renderer and build both pages.
+On macOS or Linux, install the optional renderer and build the desktop pages.
 
 ```sh
 .venv/bin/python -m pip install -r assistant_ui/requirements.txt
 npm --prefix assistant_ui ci
 npm --prefix assistant_ui run build
 .venv/bin/python scripts/install_assistant.py update-text
+.venv/bin/python scripts/install_assistant.py update-merge
 ```
 
 ## Launch and update
+
+In Sublime Merge, **Ctrl+Alt+Space** opens the current branch in Merge Assistant.
+Use the arrow next to Commit to draft a message or right-click a branch to inspect it.
+The companion loads `build/assistant_ui/merge.html` from the same build as Manager.
+On Windows, `Update-Merge-Assistant.cmd` installs just the Merge menus and shortcuts.
 
 Press **Ctrl+Alt+Space** (**Control+Option+Space** on macOS) in Sublime. The plugin
 starts `assistant_ui/host/companion.py` using the checkout's Python environment
@@ -66,9 +73,10 @@ are available.
 | --- | --- |
 | `src/` | Live React entry point, typed editor messages, edit review and shared components |
 | `manager/` | Assistant Manager dashboard, provider forms and diagnostics |
+| `merge/` | Branch inspection and the staged commit message editor |
 | `host/` | pywebview companion, Windows docking, shared window settings and demo launcher |
 | `demo/` | Standalone React example, sample editor and scripted replies |
-| `tests/` | Browser checks for both pages and the offline demo, plus desktop smoke tests |
+| `tests/` | Browser checks for the desktop pages and offline demo, plus desktop smoke tests |
 
 ## Assistant Manager
 

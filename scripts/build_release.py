@@ -13,6 +13,7 @@ def source_files():
         "Install-Assistant.cmd",
         "Install-Assistant.sh",
         "Update-Assistant-UI.cmd",
+        "Update-Merge-Assistant.cmd",
         "README.md",
         "docs/images/assistant-ui-concept.png",
         "requirements.txt",
@@ -37,7 +38,7 @@ def source_files():
     yield from sorted((ui / "host").glob("*.py"))
     yield from sorted((ui / "tests").glob("*.mjs"))
     yield from sorted((ui / "tests").glob("*.py"))
-    for folder in ("src", "demo", "manager"):
+    for folder in ("src", "demo", "manager", "merge"):
         for extension in ("ts", "tsx", "css"):
             yield from sorted((ui / folder).glob("*." + extension))
 

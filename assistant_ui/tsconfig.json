@@ -10,5 +10,5 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["src", "demo", "manager"]
+  "include": ["src", "demo", "manager", "merge"]
 }

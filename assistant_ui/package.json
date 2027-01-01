@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
-    "test": "npm run build && node tests/assistant.test.mjs && node tests/manager.test.mjs"
+    "test": "npm run build && node tests/assistant.test.mjs && node tests/manager.test.mjs && node tests/merge.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.562.0",
