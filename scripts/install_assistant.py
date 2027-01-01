@@ -217,12 +217,13 @@ def store(state):
     tmp.replace(path)
 
 
-def install(text_only=False, merge_only=False):
+def install(text_only=False, merge_only=False, bridge_only=False):
     """Preflight file ownership before copying any plugins or key bindings.
 
     Args:
         text_only: Whether to update only the Sublime Text integration.
         merge_only: Whether to update only Sublime Merge menus and shortcuts.
+        bridge_only: Whether to install just the MCP editor bridge.
 
     Raises:
         RuntimeError: The Python environment is missing or an unmanaged file would be
@@ -233,7 +234,9 @@ def install(text_only=False, merge_only=False):
     state = load()
     managed = state["files"]
     targets = files()
-    if text_only or merge_only:
+    if bridge_only:
+        targets = {BRIDGE: targets[BRIDGE]}
+    elif text_only or merge_only:
         app = text_app if text_only else merge_app
         targets = {
             k: v
@@ -509,11 +512,37 @@ def diagnostics(login=True, use_codex=True):
     )
 
 
+def prepare_package(desktop=True):
+    """Prepare the private runtime without installing loose Text package files."""
+    command("git", "--version")
+    environment(False)
+    if desktop:
+        for page in ("assistant", "manager", "merge"):
+            if not (root / "build" / "assistant_ui" / (page + ".html")).is_file():
+                raise RuntimeError("The desktop bundle is missing " + page + ".html")
+        command(
+            str(python), "-m", "pip", "install", "-r", "assistant_ui/requirements.txt"
+        )
+        command(str(python), "-m", "pip", "check")
+        command(str(python), "-c", "import webview")
+
+
 def main():
     """Dispatch a command-line action or show the interactive installer menu."""
     check_version(sys.version_info)
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=(*actions, "menu"), nargs="?", default="menu")
+    parser.add_argument(
+        "action",
+        choices=(
+            *actions,
+            "menu",
+            "prepare-package",
+            "prepare-native",
+            "update-bridge",
+        ),
+        nargs="?",
+        default="menu",
+    )
     parser.add_argument(
         "--no-login",
         action="store_true",
@@ -538,6 +567,12 @@ def main():
             != "y"
         ):
             return
+    if action in ("prepare-package", "prepare-native"):
+        prepare_package(desktop=action == "prepare-package")
+        return
+    if action == "update-bridge":
+        install(bridge_only=True)
+        return
     if action == "update-merge":
         install(merge_only=True)
         print("Merge Assistant updated. Press Ctrl+Alt+Space in Sublime Merge.")

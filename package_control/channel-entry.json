@@ -1,0 +1,13 @@
+{
+  "name": "StudioAssistant",
+  "details": "https://github.com/suekieza/StudioAssistant",
+  "labels": [
+    "utilities"
+  ],
+  "releases": [
+    {
+      "sublime_text": ">=4107",
+      "tags": true
+    }
+  ]
+}

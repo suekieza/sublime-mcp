@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import "./notices.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 

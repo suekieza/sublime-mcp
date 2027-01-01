@@ -549,12 +549,21 @@ pull requests. CI runs after upload, so check sensitive changes locally first.
 
 ## Building the Text package
 
-Run `python -m scripts.build_package` from the checkout to build
-`build/StudioAssistant.sublime-package`. This archive contains the Text
-frontend and platform keymaps. To use it with an existing trusted backend,
-put the archive in Installed Packages and run **Text Assistant: Connect Backend**.
-Select the checkout containing `assistant.py` and its prepared `.venv`.
-Use either the loose Text plugin installed by the setup script or the packed
-frontend, since loose files override archived ones. For a complete first
-installation, use the source or Windows distribution and its normal installer.
-The package build does not publish a release or submit to Package Control.
+Build the [desktop pages](assistant_ui/README.md) first. Run
+`python -m scripts.build_package` to create `build/StudioAssistant.sublime-package`.
+This is a local preview until the public channel accepts a submission.
+Place the archive in Sublime Text's Installed Packages folder in a clean
+profile. Loose plugin files override the archive.
+
+Choose **Text Assistant: Set Up** in the Command Palette to create a private
+backend from the bundled sources or connect a trusted existing installation.
+Merge menus and the MCP editor bridge are separate opt-in steps.
+See the [package guide](package_control/README.md) and
+[release checklist](docs/package-control.md).
+
+## License
+
+StudioAssistant is distributed under the [MIT License](LICENSE).
+The desktop package includes third-party notices for its bundled UI dependencies.
+See the [dependency review](docs/dependency-licenses.md) for the separate
+Python, platform and offline distribution terms.

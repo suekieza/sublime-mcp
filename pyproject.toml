@@ -1,5 +1,6 @@
 [project]
 name = "sublime-mcp"
+license = "MIT"
 dynamic = ["version"]
 requires-python = ">=3.11"
 

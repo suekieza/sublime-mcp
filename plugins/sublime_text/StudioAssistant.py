@@ -3461,6 +3461,8 @@ class StudioConnectBackendCommand(sublime_plugin.WindowCommand):
         sublime.load_settings(name).set("root", root)
         sublime.save_settings(name)
         sublime.status_message("Assistant backend connected")
+        if sublime.load_settings(name).get("package_control"):
+            self.window.run_command("studio_setup")
 
 
 class StudioManagerCommand(sublime_plugin.WindowCommand):
@@ -3472,7 +3474,11 @@ class StudioManagerCommand(sublime_plugin.WindowCommand):
         if pane:
             pane.click("Manager")
             return
-        root = sublime.load_settings("StudioAssistant.sublime-settings").get("root")
+        settings = sublime.load_settings("StudioAssistant.sublime-settings")
+        root = settings.get("root")
+        if not root and settings.get("package_control"):
+            self.window.run_command("studio_setup")
+            return
         try:
             subprocess.Popen(
                 assistant_command(root) + ["--manager"],
@@ -3520,6 +3526,9 @@ class StudioAssistantCommand(sublime_plugin.WindowCommand):
             return
         settings = sublime.load_settings("StudioAssistant.sublime-settings")
         root = settings.get("root") or ""
+        if not root and settings.get("package_control"):
+            self.window.run_command("studio_setup")
+            return
         desktop = settings.get("desktop_ui", True) and desktop_available(root)
         pane = (DesktopChat if desktop else Chat)(self.window, source)
         panes[self.window.id()] = pane

@@ -1,0 +1,83 @@
+name: StudioAssistant package
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the package repository and tag after building
+        type: boolean
+        default: false
+      version:
+        description: Semantic version for publication, for example 1.0.0
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: studioassistant-package
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build all desktop pages
+        run: |
+          npm --prefix assistant_ui ci
+          npm --prefix assistant_ui run build
+      - name: Verify portable assets
+        run: |
+          python -m scripts.build_package --export build/package-root
+          python -m unittest tests.test_package_control
+      - uses: actions/upload-artifact@v4
+        with:
+          name: StudioAssistant
+          path: |
+            build/StudioAssistant.sublime-package
+            package_control/channel-entry.json
+          if-no-files-found: error
+      - name: Check release prerequisites
+        if: inputs.publish
+        env:
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+          test -s build/package-root/LICENSE
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+      - uses: actions/checkout@v5
+        if: inputs.publish
+        with:
+          repository: suekieza/StudioAssistant
+          token: ${{ secrets.STUDIOASSISTANT_PUBLISH_TOKEN }}
+          ref: main
+          path: distribution
+          fetch-depth: 0
+      - name: Publish the generated package and immutable version tag
+        if: inputs.publish
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          gitdir="$PWD/distribution/.git"
+          cd build/package-root
+          export GIT_DIR="$gitdir" GIT_WORK_TREE="$PWD"
+          if git rev-parse -q --verify "refs/tags/$VERSION"; then
+            echo "Version already exists"
+            exit 1
+          fi
+          git diff --quiet --diff-filter=D || { echo "Unexpected files in distribution repository"; exit 1; }
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f -- .
+          git commit -m "Release StudioAssistant $VERSION from $GITHUB_SHA"
+          git tag "$VERSION"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
