@@ -437,6 +437,10 @@ existing installation, run `Update-Merge-Assistant.cmd` on Windows or
   see up to 30 commits unique to that side. The panel shows conflicts, active
   Git operations and staged, unstaged and untracked files. It refreshes from
   local refs automatically or with F5. Fetch in Merge to update remote refs.
+- Open **Merge conflicts** to see unresolved files in this checkout. Select
+  a file to preview both sides of each conflict and the line where it starts.
+  The preview reads saved files locally. **Open in Merge** returns to the
+  repository for resolution and staging. The list refreshes as you work.
 - Stage files or hunks in Merge. Open the arrow beside **Commit** and choose
   **Assistant: Draft Commit Message**, or open **Commit draft** in the panel.
   Check the diff and provider before choosing **Generate draft**. Large diffs

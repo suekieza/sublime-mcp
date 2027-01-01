@@ -19,7 +19,7 @@ try {
         Staged: { count: 1, files: [["M", "scripts/install_assistant.py"]] },
         Unstaged: { count: 1, files: [["M", "README.md"]] },
       },
-      provider: "Codex", revision: 1, draft: !!location.search,
+      provider: "Codex", revision: 1, draft: !!location.search, operation: "",
     };
     window.snapshot = state;
     window.requests = [];
@@ -29,6 +29,14 @@ try {
     window.pywebview = { api: {
       async perform(action, data) {
         window.requests.push(action);
+        if (action === "conflicts" && state.groups.Conflicts.count) {
+          const path = data.path || "settings.py";
+          const conflict = path === "settings.py"
+            ? { path, count: 1, hunks: [{ line: 17, ours: "enabled = True", theirs: "enabled = False" }] }
+            : { path, note: "Review the deletion in Merge" };
+          return { ...state, conflict };
+        }
+        if (action === "open_merge") return {};
         if (action === "preview") return { ...state, page: 0, pages: 1,
           diff: "diff --git a/scripts/install_assistant.py b/scripts/install_assistant.py\n@@ -3,3 +3,3 @@\n def install():\n-    add_chat()\n+    add_merge_menus()\n     save()" };
         if (action === "generate") {
@@ -56,6 +64,29 @@ try {
   await message.fill("User edits\n\nKeep my body.");
   await click("Generate draft");
   await click("Keep editing");
+  await click("Merge conflicts");
+  await page.getByText("No unresolved conflicts").waitFor();
+  await page.evaluate(() => {
+    window.snapshot.operation = "Merge";
+    window.snapshot.groups = { ...window.snapshot.groups,
+      Conflicts: { count: 2, files: [["UU", "settings.py"], ["DU", "deleted.txt"]] } };
+  });
+  await click("Refresh");
+  await page.getByText("Conflict 1 of 1 · Line 17").waitFor();
+  await page.getByText("enabled = True").waitFor();
+  await page.getByText("enabled = False").waitFor();
+  await click("deleted.txt");
+  await page.getByText("Review the deletion in Merge").waitFor();
+  await click("Open in Merge");
+  assert.ok(await page.evaluate(() => window.requests.includes("open_merge")));
+  await page.setViewportSize({ width: 360, height: 500 });
+  assert.ok(await page.locator("nav").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.evaluate(() => {
+    window.snapshot.groups = { ...window.snapshot.groups, Conflicts: { count: 0, files: [] } };
+  });
+  await click("Refresh");
+  await page.getByText("No unresolved conflicts").waitFor();
+  await page.setViewportSize({ width: 520, height: 695 });
   await click("Branch");
   await click("Commit draft");
   await click("Copy message");

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -13,7 +14,7 @@ from assistant_ui.host.window import (
     page_html,
     renderer,
 )
-from sublime_mcp import assistant, manager_dashboard, providers
+from sublime_mcp import assistant, manager_dashboard, providers, server, workspace
 from sublime_mcp.merge_tools import Repo
 
 PAGE = BUILD_DIR / "merge.html"
@@ -116,6 +117,50 @@ def comparison(project, fields, ref):
     return dict(result, ahead=ahead, behind=behind, ref=selected or "@{upstream}")
 
 
+def conflict_preview(root, path, code):
+    """Read only the selected unmerged file. Keep non-text resolutions in Merge."""
+    if code not in ("UU", "AA"):
+        return {
+            "note": "Review the deletion or rename in Merge and choose which path to keep."
+        }
+    file = root / path
+    if (
+        not file.is_relative_to(root)
+        or file.is_symlink()
+        or file.resolve() != file
+        or not file.is_file()
+    ):
+        return {"note": "Review this path directly in Merge."}
+    with file.open("rb") as stream:
+        raw = stream.read(1_000_001)
+    if len(raw) > 1_000_000:
+        return {"note": "This file exceeds the 1 MB preview limit. Review it in Merge."}
+    try:
+        text = raw.decode("utf-8-sig")
+        if "\0" in text:
+            raise UnicodeError
+    except UnicodeError:
+        return {"note": "Binary or non-UTF-8 file. Compare the versions in Merge."}
+    try:
+        matches = workspace.markers(text)
+    except ValueError:
+        return {
+            "note": "No complete conflict markers. Review in Merge and stage if resolved."
+        }
+    hunks = []
+    for match in matches[:20]:
+        ours = re.split(r"(?m)^\|{7,} ", match[1], maxsplit=1)[0]
+        hunks.append(
+            {
+                "line": text.count("\n", 0, match.start()) + 1,
+                "ours": ours[:4000],
+                "theirs": match[2][:4000],
+                "truncated": max(len(ours), len(match[2])) > 4000,
+            }
+        )
+    return {"hunks": hunks, "count": len(matches)}
+
+
 class MergeBridge:
     """Expose bounded, repository-scoped operations to the bundled page."""
 
@@ -139,7 +184,7 @@ class MergeBridge:
     def _report(self, message):
         self._progress = message
 
-    def _snapshot(self):
+    def _snapshot(self, conflicts=False):
         project = self._project
         fields, groups, index = parse_status(
             project.git(
@@ -162,7 +207,11 @@ class MergeBridge:
             "sync": comparison(project, fields, self._ref),
             "operation": operation(project),
             "groups": {
-                k: {"count": len(v), "files": v[:100]} for k, v in groups.items()
+                k: {
+                    "count": len(v),
+                    "files": v if conflicts and k == "Conflicts" else v[:100],
+                }
+                for k, v in groups.items()
             },
             "revision": self._revision,
             "provider": " · ".join(
@@ -207,6 +256,23 @@ class MergeBridge:
             self._reviewed = None
         if action == "current":
             self._ref = None
+        if action == "open_merge":
+            server.merge_open(str(self._project.root))
+            return {}
+        if action == "conflicts":
+            state = self._snapshot(conflicts=True)
+            files = state["groups"]["Conflicts"]["files"]
+            if files:
+                # Only ever read an exact path from the current Git status.
+                code, path = next(
+                    (f for f in files if f[1] == data.get("path")), files[0]
+                )
+                state["conflict"] = dict(
+                    conflict_preview(self._project.root, path, code),
+                    path=path,
+                    code=code,
+                )
+            return state
         if action in ("status", "current", "manager"):
             return self._snapshot()
         if action in ("incoming", "outgoing"):

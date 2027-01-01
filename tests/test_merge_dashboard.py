@@ -79,6 +79,37 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(conflict["operation"], "Merge")
         self.assertEqual(conflict["groups"]["Conflicts"]["files"], [["UU", "a file"]])
         self.assertIn("error", bridge.perform("preview"))
+        before = self.path.read_bytes()
+        review = bridge.perform("conflicts", {"path": "../other"})["conflict"]
+        self.assertEqual(review["path"], "a file")
+        self.assertEqual(review["hunks"][0]["line"], 1)
+        self.assertEqual(review["hunks"][0]["ours"].strip(), "main")
+        self.assertEqual(review["hunks"][0]["theirs"].strip(), "feature")
+        self.assertEqual(self.path.read_bytes(), before)
+        self.stage("resolved")
+        self.assertNotIn("conflict", bridge.perform("conflicts"))
+
+    def test_conflict_preview(self):
+        """Show both sides but exclude diff3 ancestors and unsuitable files."""
+        preview = merge_dashboard.conflict_preview
+        self.path.write_text(
+            "header\n<<<<<<< HEAD\nours\n||||||| base\nold\n=======\ntheirs\n>>>>>>> topic\n"
+            "<<<<<<< HEAD\nleft\n=======\nright\n>>>>>>> topic\n"
+        )
+        result = preview(self.repo.root, self.path.name, "UU")
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["hunks"][0]["line"], 2)
+        self.assertEqual(result["hunks"][0]["ours"].strip(), "ours")
+        self.assertEqual(result["hunks"][1]["theirs"].strip(), "right")
+        self.path.write_bytes(b"binary\0data")
+        self.assertIn("Binary", preview(self.repo.root, self.path.name, "AA")["note"])
+        self.assertIn("deletion", preview(self.repo.root, "deleted", "DU")["note"])
+
+    def test_return_to_merge(self):
+        """Always open the bound repository, ignoring any path from the page."""
+        with patch.object(merge_dashboard.server, "merge_open") as open_merge:
+            self.bridge.perform("open_merge", {"path": "../other"})
+            open_merge.assert_called_once_with(str(self.repo.root))
 
     def test_missing_target_and_detached(self):
         """Do not guess at an invalid revision or unavailable branch."""

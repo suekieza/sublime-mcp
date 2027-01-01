@@ -3,11 +3,19 @@ import { createRoot } from "react-dom/client";
 import {
   ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CircleAlert,
   CircleCheck, Copy, FilePenLine, FolderGit2, GitBranch, GitCommitHorizontal,
-  RefreshCw, Settings, WandSparkles,
+  GitMerge, RefreshCw, Settings, WandSparkles,
 } from "lucide-react";
 import { Logo, Modal } from "../src/components";
 
 type Group = { count: number; files: [string, string][] };
+type Tab = "branch" | "draft" | "conflicts";
+type Conflict = {
+  path: string;
+  code: string;
+  note?: string;
+  count?: number;
+  hunks?: { line: number; ours: string; theirs: string; truncated: boolean }[];
+};
 type Sync = { target: string; selected?: boolean; reason?: string; ahead?: number; behind?: number };
 type Snapshot = {
   repo: string;
@@ -21,6 +29,7 @@ type Snapshot = {
   draft: boolean;
   inspect: string | null;
   commits?: string[];
+  conflict?: Conflict;
 };
 type Preview = { page: number; pages: number; diff: string; revision: number };
 type Result = Partial<Snapshot & Preview> & { text?: string; error?: string };
@@ -101,9 +110,53 @@ function Branch({ state, direction, inspect, current, locked }: {
   </>;
 }
 
+function Conflicts({ state, locked, select }: {
+  state: Snapshot;
+  locked: boolean;
+  select: (path: string) => void;
+}) {
+  const { operation, conflict } = state;
+  const { files, count } = state.groups.Conflicts;
+  if (!count) return <section className="diagnosis good">
+    <h2><CircleCheck />No unresolved conflicts</h2>
+    <p>{operation ? operation + " is still in progress. Review the staged changes in Merge before continuing."
+      : "Git reports no unmerged files in this checkout."}</p>
+  </section>;
+  const rebasing = operation.startsWith("Rebase");
+  return <section className="conflicts">
+    <h2><CircleAlert className="danger" />{count} unresolved {count === 1 ? "file" : "files"}</h2>
+    <small>{operation && operation + " in progress. "}Resolve and stage each file in Merge to clear it here.</small>
+    <div className="conflict-list" aria-label="Unresolved files">
+      {files.map(([code, path]) => <button key={path} disabled={locked} aria-pressed={path === conflict?.path}
+        onClick={() => select(path)}>
+        <code>{path}</code><span>{codes[code] || code}</span>
+      </button>)}
+    </div>
+    {conflict && <div className="review" key={conflict.path}>
+      <strong>{conflict.path}</strong>
+      {conflict.note && <p>{conflict.note}</p>}
+      {conflict.hunks?.map(({ line, ours, theirs, truncated }, index) => <section key={line}>
+        <h3>Conflict {index + 1} of {conflict.count} · Line {line}</h3>
+        <div className="side">
+          <small>{rebasing ? "Ours · Rebase target" : "Ours · HEAD"}</small>
+          <pre tabIndex={0}>{ours || "(empty)"}</pre>
+        </div>
+        <div className="side incoming">
+          <small>{rebasing ? "Theirs · Replayed commit" : "Theirs · Incoming"}</small>
+          <pre tabIndex={0}>{theirs || "(empty)"}</pre>
+        </div>
+        {truncated && <small>Preview shortened. Review the full conflict in Merge.</small>}
+      </section>)}
+      {(conflict.count || 0) > 20 && <small>Showing the first 20 conflicts. Review the rest in Merge.</small>}
+    </div>}
+  </section>;
+}
+
 function Merge({ api }: { api: API }) {
   const [state, setState] = useState<Snapshot>();
-  const [draft, setDraft] = useState(false);
+  const [tab, setTab] = useState<Tab>("branch");
+  const draft = tab === "draft";
+  const conflicts = tab === "conflicts";
   const [direction, setDirection] = useState<Direction | null>(null);
   const [preview, setPreview] = useState<Preview>();
   const [message, setMessage] = useState("");
@@ -133,7 +186,7 @@ function Merge({ api }: { api: API }) {
       if (id !== request.current) return;
       if (result.error) throw new Error(result.error);
       if (result.groups) {
-        if (!state) setDraft(!!result.draft);
+        if (!state && result.draft) setTab("draft");
         setState(result as Snapshot);
         if (!result.commits) setDirection(null);
         else setDirection(action as Direction);
@@ -159,10 +212,15 @@ function Merge({ api }: { api: API }) {
     }
   }
 
+  function refreshView(background = false) {
+    const action = conflicts ? "conflicts" : !draft && direction ? direction : "status";
+    void run(action, conflicts ? { path: state?.conflict?.path } : {}, background);
+  }
+
   useEffect(() => { void run("status"); }, []);
   useEffect(() => {
     if (!state) return;
-    const refresh = () => void run(!draft && direction ? direction : "status", {}, true);
+    const refresh = () => refreshView(true);
     const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3500);
     const key = (event: KeyboardEvent) => {
       if (event.key === "F5") {
@@ -177,7 +235,7 @@ function Merge({ api }: { api: API }) {
       window.removeEventListener("focus", refresh);
       window.removeEventListener("keydown", key);
     };
-  }, [!!state, draft, direction]);
+  }, [!!state, tab, direction, state?.conflict?.path]);
   useEffect(() => {
     if (draft && canDraft && !preview) void run("preview");
   }, [draft, canDraft, preview]);
@@ -211,7 +269,7 @@ function Merge({ api }: { api: API }) {
       <header className="top">
         <Logo /><h1>Merge Assistant</h1>
         <button className="icon" title="Refresh (F5)" aria-label="Refresh" disabled={locked}
-          onClick={() => run(!draft && direction ? direction : "status")}><RefreshCw /></button>
+          onClick={() => refreshView()}><RefreshCw /></button>
         <button className="icon" title="Assistant Manager" aria-label="Assistant Manager"
           disabled={locked} onClick={() => run("manager")}><Settings /></button>
       </header>
@@ -220,12 +278,18 @@ function Merge({ api }: { api: API }) {
         <strong><GitBranch />{state.branch} <code>{state.oid}</code></strong>
       </div>
       <nav aria-label="Merge tools">
-        <button aria-pressed={!draft} disabled={locked} onClick={() => setDraft(false)}><GitBranch />Branch</button>
-        <button aria-pressed={draft} disabled={locked} onClick={() => setDraft(true)}><FilePenLine />Commit draft <b>{count}</b></button>
+        <button aria-pressed={tab === "branch"} disabled={locked} onClick={() => setTab("branch")}><GitBranch />Branch</button>
+        <button aria-pressed={draft} disabled={locked} onClick={() => setTab("draft")}><FilePenLine />Commit draft <b>{count}</b></button>
+        <button aria-pressed={conflicts} disabled={locked} onClick={() => {
+          setTab("conflicts");
+          void run("conflicts", { path: state.conflict?.path });
+        }}><GitMerge />Merge conflicts {!!state.groups.Conflicts.count && <b className="danger">{state.groups.Conflicts.count}</b>}</button>
       </nav>
       {error && <p role="alert" className="danger">{error}</p>}
-      <div className="scroll" key={draft ? "draft" : "branch"}>
-        {!draft ? <Branch state={state} direction={direction} locked={locked}
+      <div className="scroll" key={tab}>
+        {conflicts ? <Conflicts state={state} locked={locked}
+          select={(path) => void run("conflicts", { path })} /> :
+          !draft ? <Branch state={state} direction={direction} locked={locked}
           inspect={(name) => void run(name === direction ? "status" : name)}
           current={() => void run("current")} /> : <>
           <div className="draft-head"><h2>Staged changes</h2><small>{count} {count === 1 ? "file" : "files"}</small></div>
@@ -264,9 +328,11 @@ function Merge({ api }: { api: API }) {
           </div>
         </>}
       </div>
-      <footer aria-live="polite" className={draft ? "handoff" : ""}>
+      <footer aria-live="polite" className={draft || conflicts ? "handoff" : ""}>
         <small>{task === "generate" ? progress || "Writing draft…" : task === "manager" ? "Assistant Manager is open" :
-          task ? "Reading repository…" : draft ? "In Merge, press " + (mac ? "⌘9" : "Ctrl+9") + " and paste." : "Local refs · Fetch in Merge for remote updates"}</small>
+          task ? "Reading repository…" : draft ? "In Merge, press " + (mac ? "⌘9" : "Ctrl+9") + " and paste." :
+          conflicts ? "Local preview · Saved files only" : "Local refs · Fetch in Merge for remote updates"}</small>
+        {conflicts && <button disabled={locked} onClick={() => run("open_merge")}>Open in Merge</button>}
         {draft && <button disabled={!message.trim() || locked} className="apply" onClick={copy}>
           {copied ? <><Check />Copied</> : <><Copy />Copy message</>}
         </button>}
