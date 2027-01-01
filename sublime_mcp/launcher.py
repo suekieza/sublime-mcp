@@ -19,19 +19,26 @@ def setup_tk():
             os.environ[name.upper() + "_LIBRARY"] = str(library)
 
 
-def companion(ready=None):
+def companion(ready=None, view=None, ref=None):
     """Open the Merge companion.
 
     Args:
         ready: Optional path to touch when the window is ready.
+        view: Optional draft or inspect action from a Merge menu.
+        ref: Branch selected in Merge.
     """
     trace("Starting companion in " + os.getcwd())
-    setup_tk()
-    from sublime_mcp import server
-    from sublime_mcp.merge_ui import Companion
+    from sublime_mcp import merge_dashboard, server
 
     repo = server.git(os.getcwd(), "rev-parse", "--show-toplevel").strip()
-    Companion(repo).start(ready)
+    if view != "legacy" and merge_dashboard.available():
+        if merge_dashboard.open_window(repo, ready, view, ref):
+            return
+        trace("Merge desktop renderer did not load. Starting native companion.")
+    setup_tk()
+    from sublime_mcp.merge_ui import Companion
+
+    Companion(repo).start(ready, view, ref)
 
 
 def editor_request():
@@ -121,7 +128,7 @@ def main():
         except Exception as error:
             result = {"ok": False, "text": str(error)}
         sys.stdout.buffer.write(json.dumps(result).encode("utf-8"))
-    elif "--ask" in sys.argv:
+    elif sys.argv[1:2] == ["--ask"]:
         try:
             answer = editor_request()
         except Exception as error:
@@ -129,10 +136,12 @@ def main():
         sys.stdout.buffer.write(answer.encode("utf-8"))
     else:
         try:
-            if "--launch" in sys.argv:
-                launch_companion()
+            if sys.argv[1:2] == ["--launch"]:
+                launch_companion(*sys.argv[2:])
+            elif sys.argv[1:2] == ["--window"]:
+                companion(Path(sys.argv[2]), *sys.argv[3:])
             else:
-                companion(Path(sys.argv[2]) if sys.argv[1:2] == ["--window"] else None)
+                companion()
         except Exception as exc:
             trace(repr(exc))
             if os.name == "nt":

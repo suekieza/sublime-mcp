@@ -165,14 +165,36 @@ class Companion:
             lambda event: self.refresh() if event.widget == self.win else None,
         )
 
-    def start(self, ready):
+    def start(self, ready, view=None, ref=None):
         """Report startup once the window has entered the Tk event loop.
 
         Args:
             ready: Optional path to touch when the window is ready.
         """
         self.poll()
-        self.dispatch("Branch check")
+        if view == "draft":
+            self.open_tool("Commit draft")
+            self.refresh()
+        elif view == "inspect" and ref:
+            from sublime_mcp.merge_dashboard import MergeBridge
+
+            bridge = MergeBridge(self.repo, view, ref)
+
+            def inspect():
+                state = bridge.perform("status")
+                if "error" in state:
+                    return state["error"]
+                sync = state["sync"]
+                if "reason" in sync:
+                    return sync["reason"]
+                return (
+                    f"{state['branch']} compared with {sync['target']}\n"
+                    f"{sync['ahead']} ahead / {sync['behind']} behind"
+                )
+
+            self.run("Inspect branch", inspect, watch=True)
+        else:
+            self.dispatch("Branch check")
         self.win.after(2500, self.tick)
 
         def initialized():

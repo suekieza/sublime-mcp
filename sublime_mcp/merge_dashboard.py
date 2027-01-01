@@ -7,7 +7,12 @@ import sys
 import threading
 from pathlib import Path
 
-from assistant_ui.host.window import BUILD_DIR, enable_spelling_menu, page_html, renderer
+from assistant_ui.host.window import (
+    BUILD_DIR,
+    enable_spelling_menu,
+    page_html,
+    renderer,
+)
 from sublime_mcp import assistant, manager_dashboard, providers
 from sublime_mcp.merge_tools import Repo
 
@@ -76,22 +81,31 @@ def comparison(project, fields, ref):
             r for r in branches if r in ("refs/heads/" + ref, "refs/remotes/" + ref)
         ]
         if len(matches) != 1:
-            return {"target": ref, "reason": "Branch missing or ambiguous. Select it again in Merge."}
+            return {
+                "target": ref,
+                "reason": "Branch missing or ambiguous. Select it again in Merge.",
+            }
         if matches[0] != "refs/heads/" + head:
             selected = matches[0]
-    target = selected.removeprefix("refs/heads/").removeprefix("refs/remotes/") or upstream
+    target = (
+        selected.removeprefix("refs/heads/").removeprefix("refs/remotes/") or upstream
+    )
     result = {"target": target, "selected": bool(selected)}
     if fields.get("oid") == "(initial)":
         return dict(result, reason="No commits yet. Stage your first changes in Merge.")
     if selected:
-        counts = project.git("rev-list", "--left-right", "--count", "HEAD..." + selected, "--")
+        counts = project.git(
+            "rev-list", "--left-right", "--count", "HEAD..." + selected, "--"
+        )
     elif "ab" in fields:
         counts = fields["ab"]
     else:
         if head == "(detached)":
             reason = "Detached HEAD. Create a branch in Merge to keep new commits."
         elif upstream:
-            reason = "Tracking branch unavailable. Fetch in Merge and check the upstream."
+            reason = (
+                "Tracking branch unavailable. Fetch in Merge and check the upstream."
+            )
         else:
             reason = "No upstream. Choose a tracking branch in Merge to see incoming and outgoing commits."
         return dict(result, reason=reason)
@@ -124,9 +138,16 @@ class MergeBridge:
 
     def _snapshot(self):
         project = self._project
-        fields, groups, index = parse_status(project.git(
-            "--no-optional-locks", "status", "--porcelain=v2", "--branch", "--ahead-behind", "-z"
-        ))
+        fields, groups, index = parse_status(
+            project.git(
+                "--no-optional-locks",
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--ahead-behind",
+                "-z",
+            )
+        )
         key = (fields.get("head"), fields.get("oid"), index, groups["Conflicts"])
         if self._index != key:
             self._index = key
@@ -137,9 +158,13 @@ class MergeBridge:
             "oid": fields.get("oid", "")[:10],
             "sync": comparison(project, fields, self._ref),
             "operation": operation(project),
-            "groups": {k: {"count": len(v), "files": v[:100]} for k, v in groups.items()},
+            "groups": {
+                k: {"count": len(v), "files": v[:100]} for k, v in groups.items()
+            },
             "revision": self._revision,
-            "provider": " · ".join(filter(None, (self._profile.get(k) for k in ("name", "model", "url")))),
+            "provider": " · ".join(
+                filter(None, (self._profile.get(k) for k in ("name", "model", "url")))
+            ),
             "draft": self._view == "draft",
             "inspect": self._ref,
         }
@@ -149,17 +174,29 @@ class MergeBridge:
         with self._lock:
             try:
                 return self._perform(action, data or {})
-            except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            except (
+                ValueError,
+                RuntimeError,
+                OSError,
+                subprocess.SubprocessError,
+            ) as exc:
                 return {"error": str(exc)[:600]}
             except Exception:
-                return {"error": "Request failed. Check the repository and Assistant Manager."}
+                return {
+                    "error": "Request failed. Check the repository and Assistant Manager."
+                }
             finally:
                 self._progress = ""
 
     def _perform(self, action, data):
         if action == "manager":
             output = subprocess.check_output(
-                [sys.executable, str(assistant.ROOT / "assistant.py"), "--manager", "--json"],
+                [
+                    sys.executable,
+                    str(assistant.ROOT / "assistant.py"),
+                    "--manager",
+                    "--json",
+                ],
                 input=json.dumps(self._profile).encode("utf8"),
                 creationflags=assistant.HIDDEN,
             )
@@ -190,10 +227,15 @@ class MergeBridge:
         if action == "page" and self._reviewed is not None:
             return self._page(data["page"])
         if action == "generate":
-            if (self._reviewed is None or data.get("revision") != self._reviewed
-                    or self._snapshot()["revision"] != self._reviewed
-                    or self._project.staged() != self._preview):
-                raise ValueError("Staged changes or settings changed. Review the diff again.")
+            if (
+                self._reviewed is None
+                or data.get("revision") != self._reviewed
+                or self._snapshot()["revision"] != self._reviewed
+                or self._project.staged() != self._preview
+            ):
+                raise ValueError(
+                    "Staged changes or settings changed. Review the diff again."
+                )
             with providers.use(self._profile):
                 text = assistant.commit_draft(
                     str(self._project.root), self._preview, self._pages, self._report
@@ -207,7 +249,11 @@ class MergeBridge:
         if not 0 <= number < len(self._pages):
             raise ValueError("Page unavailable.")
         start, end = self._pages[number]
-        return {"diff": self._preview[start:end], "page": number, "pages": len(self._pages)}
+        return {
+            "diff": self._preview[start:end],
+            "page": number,
+            "pages": len(self._pages),
+        }
 
 
 def open_window(repo, ready=None, view=None, ref=None):
@@ -230,9 +276,18 @@ def open_window(repo, ready=None, view=None, ref=None):
         if ready is not None and ready.parent.exists():
             ready.touch()
 
+    failed = threading.Event()
+
+    def check_renderer():
+        """Release Merge if WebView2 opens a blank window without loading a page."""
+        if not window.events.loaded.wait(9) and not window.events.closed.is_set():
+            failed.set()
+            window.destroy()
+
     window.events.loaded += loaded
     icon = None
     if os.name == "nt":
         window.events.before_show += enable_spelling_menu
         icon = str(assistant.ROOT / "assistant_ui" / "manager" / "feather.ico")
-    webview.start(gui=gui, icon=icon)
+    webview.start(check_renderer, gui=gui, icon=icon)
+    return not failed.is_set()

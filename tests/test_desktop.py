@@ -114,7 +114,7 @@ class PlatformTests(unittest.TestCase):
                 patch("os.getcwd", return_value=repo),
                 patch.object(tk.Tk, "mainloop", smoke),
             ):
-                launcher.companion()
+                launcher.companion(view="legacy")
         self.assertTrue(
             {
                 "Refresh",
