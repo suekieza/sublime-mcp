@@ -1,5 +1,6 @@
 """Open each real desktop renderer in its own process with offline data."""
 
+import faulthandler
 import json
 import os
 import subprocess
@@ -13,6 +14,8 @@ import webview
 from assistant_ui.host import companion
 from sublime_mcp import manager, manager_dashboard, merge_dashboard, server
 
+DIAGNOSTICS = "Offline diagnostics complete"
+
 
 def check_window(title):
     """Require a round trip through the JS bridge after React renders."""
@@ -23,13 +26,20 @@ def check_window(title):
         window = create(*args, **kwargs)
 
         def inspect():
-            # Both headings appear only after React receives data from Python.
-            # Closing inside an exposed API call can strand Qt waiting for its reply.
+            # Manager renders its heading before its startup diagnostics round trip.
+            # Closing WKWebView mid-reply can strand a Python bridge thread.
             for _ in range(150):
                 heading = window.evaluate_js(
                     "document.querySelector('h1')?.textContent || ''"
                 )
-                if heading:
+                ready = bool(heading)
+                if ready and title == "Assistant Manager":
+                    report = window.evaluate_js(
+                        """document.querySelector('pre[aria-label="Diagnostics"]')"""
+                        "?.textContent || ''"
+                    )
+                    ready = report == DIAGNOSTICS
+                if ready:
                     observed.append(heading)
                     break
                 time.sleep(0.1)
@@ -54,7 +64,11 @@ def check_window(title):
             assert manager_dashboard.available()
             with (
                 patch.object(manager, "credential_status", return_value={}),
-                patch.object(manager, "inspect_system", return_value={}),
+                patch.object(
+                    manager,
+                    "inspect_system",
+                    return_value={"models": {}, "text": DIAGNOSTICS},
+                ),
             ):
                 manager_dashboard.open_window({"name": "Codex"})
     if observed != [title]:
@@ -65,6 +79,8 @@ def check_window(title):
 def main():
     """Keep the editor pipe open until the child has consumed its snapshot."""
     if len(sys.argv) > 1:
+        # Include blocked workers in CI logs before the parent's 45s timeout.
+        faulthandler.dump_traceback_later(35)
         check_window(sys.argv[1])
         return
     command = [sys.executable, "-m", "assistant_ui.tests.smoke"]
