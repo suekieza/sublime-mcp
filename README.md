@@ -1,4 +1,4 @@
-# sublime-mcp
+# Studio Assistant
 
 AI development companion for the entire Sublime Ecosystem
 
