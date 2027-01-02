@@ -1,0 +1,29 @@
+[
+  {
+    "id": "preferences",
+    "children": [
+      {
+        "id": "package-settings",
+        "caption": "Package Settings",
+        "children": [
+          {
+            "caption": "StudioAssistant",
+            "children": [
+              {
+                "caption": "Set Up",
+                "command": "studio_setup"
+              },
+              {
+                "caption": "Settings",
+                "command": "edit_settings",
+                "args": {
+                  "base_file": "${packages}/StudioAssistant/StudioAssistant.sublime-settings"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

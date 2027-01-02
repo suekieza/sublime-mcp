@@ -1,0 +1,9 @@
+StudioAssistant
+
+Open the Command Palette and choose Text Assistant: Set Up.
+Choose a new private backend or connect an existing trusted installation.
+New installations require Git, Python 3.11+ with Tk and venv, and internet
+access for pip. Desktop setup includes the prebuilt interface.
+
+Choose a provider in Manager. Run Set Up again to enable Sublime Merge
+or the local MCP editor bridge. Neither is enabled automatically.

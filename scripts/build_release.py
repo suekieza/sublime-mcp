@@ -13,8 +13,18 @@ def source_files():
         "Install-Assistant.cmd",
         "Install-Assistant.sh",
         "Update-Assistant-UI.cmd",
+        "Update-Merge-Assistant.cmd",
         "README.md",
+        "docs/package-control.md",
+        "docs/dependency-licenses.md",
+        "package_control/README.md",
+        "package_control/Setup.py",
+        "package_control/Main.sublime-menu",
+        "package_control/Default.sublime-commands",
+        "package_control/install.txt",
+        "package_control/channel-entry.json",
         "docs/images/assistant-ui-concept.png",
+        "docs/images/merge-conflicts.png",
         "requirements.txt",
         "requirements-dev.txt",
         "pyproject.toml",
@@ -24,18 +34,23 @@ def source_files():
         "assistant_ui/README.md",
         "assistant_ui/Run-Demo.cmd",
         "assistant_ui/build.mjs",
+        "assistant_ui/notices.mjs",
         "assistant_ui/manager/feather.ico",
         "assistant_ui/package.json",
         "assistant_ui/package-lock.json",
+        "assistant_ui/requirements.txt",
         "assistant_ui/tsconfig.json",
     ):
         yield ROOT / name
+    if (ROOT / "LICENSE").is_file():
+        yield ROOT / "LICENSE"
     for folder in ("sublime_mcp", "plugins/sublime_text", "scripts", "tests"):
         yield from sorted((ROOT / folder).glob("*.py"))
     ui = ROOT / "assistant_ui"
     yield from sorted((ui / "host").glob("*.py"))
     yield from sorted((ui / "tests").glob("*.mjs"))
-    for folder in ("src", "demo", "manager"):
+    yield from sorted((ui / "tests").glob("*.py"))
+    for folder in ("src", "demo", "manager", "merge"):
         for extension in ("ts", "tsx", "css"):
             yield from sorted((ui / folder).glob("*." + extension))
 

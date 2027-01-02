@@ -1,0 +1,25 @@
+[
+  {
+    "caption": "Text Assistant: Set Up",
+    "command": "studio_setup"
+  },
+  {
+    "caption": "Text Assistant: Open Chat",
+    "command": "studio_assistant"
+  },
+  {
+    "caption": "Text Assistant: Manager",
+    "command": "studio_manager"
+  },
+  {
+    "caption": "Text Assistant: Connect Backend",
+    "command": "studio_connect_backend"
+  },
+  {
+    "caption": "Preferences: StudioAssistant Settings",
+    "command": "edit_settings",
+    "args": {
+      "base_file": "${packages}/StudioAssistant/StudioAssistant.sublime-settings"
+    }
+  }
+]

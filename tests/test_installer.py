@@ -24,11 +24,18 @@ class RuntimeTests(unittest.TestCase):
             "assistant_ui/host/window.py",
             "assistant_ui/src/Assistant.tsx",
             "assistant_ui/manager/Manager.tsx",
+            "assistant_ui/merge/Merge.tsx",
+            "assistant_ui/merge/merge.css",
+            "assistant_ui/tests/merge.test.mjs",
+            "sublime_mcp/merge_dashboard.py",
+            "Update-Merge-Assistant.cmd",
             "assistant_ui/manager/feather.ico",
             "sublime_mcp/manager_dashboard.py",
             "assistant_ui/demo/Demo.tsx",
             "assistant_ui/package-lock.json",
+            "assistant_ui/requirements.txt",
             "assistant_ui/tests/assistant.test.mjs",
+            "assistant_ui/tests/smoke.py",
             "docs/images/assistant-ui-concept.png",
         ):
             self.assertIn(name, files)

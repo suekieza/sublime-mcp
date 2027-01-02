@@ -45,6 +45,7 @@ try {
             efforts: ["low", "medium", "high"],
             modes: ["Cloud allowed", "Ask before sharing", "Local only"],
             policy: "Cloud allowed",
+            canStoreKeys: !location.search,
             credentials,
           };
         },
@@ -153,6 +154,10 @@ try {
   await click("Diagnostics");
   await click("Refresh Diagnostics");
   await click("Overview");
+  await page.goto(new URL("../../build/assistant_ui/manager.html?environment", import.meta.url).href);
+  await click("Key details for OpenAI");
+  await page.getByText(/Set OPENAI_API_KEY in the environment/).waitFor();
+  assert.equal(await page.locator('input[type="password"]').count(), 0);
   assert.deepEqual(errors, []);
   console.log("Manager dashboard checks passed.");
 } finally {

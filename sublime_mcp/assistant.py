@@ -501,20 +501,22 @@ def branch_report(repo, action):
     return "\n".join(lines)
 
 
-def open_window(root, ready):
+def open_window(root, ready, *context):
     """Ask the interactive desktop to open the GUI using its own environment.
 
     Args:
         root: Working directory for the companion process.
         ready: Optional path to touch when the window is ready.
+        *context: Requested Merge view and optional branch ref.
 
     Raises:
         RuntimeError: The interactive desktop or required Windows integration is
             unavailable.
     """
+    window = [str(ROOT / "assistant.py"), "--window", str(ready), *context]
     if os.name != "nt":
         subprocess.Popen(
-            [sys.executable, str(ROOT / "assistant.py"), "--window", str(ready)],
+            [sys.executable, *window],
             cwd=root,
             start_new_session=True,
             close_fds=True,
@@ -562,11 +564,11 @@ def open_window(root, ready):
         if app is None:
             raise RuntimeError("Open a File Explorer window and try again.") from exc
     exe = ROOT / ".venv" / "Scripts" / "pythonw.exe"
-    args = subprocess.list2cmdline([str(ROOT / "assistant.py"), "--window", str(ready)])
+    args = subprocess.list2cmdline(window)
     app.ShellExecute(str(exe), args, str(root), "open", 1)
 
 
-def launch_companion():
+def launch_companion(*context):
     """Wait for the independent desktop window to signal readiness.
 
     Raises:
@@ -575,7 +577,7 @@ def launch_companion():
     with tempfile.TemporaryDirectory(prefix="merge-start-") as temp:
         ready = Path(temp) / "ready"
         trace("Requesting desktop window")
-        open_window(Path.cwd(), ready)
+        open_window(Path.cwd(), ready, *context)
         deadline = time.monotonic() + 15
         while not ready.exists():
             if time.monotonic() >= deadline:

@@ -39,6 +39,8 @@ export function Credentials({
         </h2>
         {Object.entries(settings.credentials).map(([name, key]) => {
           const set = ["Environment", "Windows"].includes(key.source);
+          const details = !settings.canStoreKeys || key.source === "Environment";
+          const label = details ? "Key details" : set ? "Manage key" : "Set key";
           return (
             <div key={name} className="key-row">
               <span>{name}</span>
@@ -48,13 +50,13 @@ export function Credentials({
               </span>
               <button
                 disabled={disabled}
-                aria-label={(set ? "Manage key for " : "Set key for ") + name}
+                aria-label={label + " for " + name}
                 onClick={() => {
                   setProviderKey(name);
                   setConfirmRemove(false);
                 }}
               >
-                {key.source === "Environment" ? "Details" : set ? "Edit Key" : "Set Key"}
+                {details ? "Details" : set ? "Edit Key" : "Set Key"}
               </button>
             </div>
           );
@@ -71,6 +73,11 @@ export function Credentials({
               <p>
                 This key is supplied by your environment. Change the variable and restart Sublime to
                 replace it.
+              </p>
+            ) : !settings.canStoreKeys ? (
+              <p>
+                Set {credentials.variable} in the environment used to launch Sublime, then restart
+                Sublime to use this key.
               </p>
             ) : confirmRemove ? (
               <>

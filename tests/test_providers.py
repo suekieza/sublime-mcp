@@ -23,6 +23,62 @@ COMPATIBLE = {
 class ProviderTests(unittest.TestCase):
     """Exercise providers without sending test data outside the process."""
 
+    def test_chat_contracts(self):
+        """Both routes deliver the same prompt and preserve even a wrong reply."""
+        for profile, url, payload in (
+            (LOCAL, providers.OLLAMA + "/api/chat", {"message": {"content": "2"}}),
+            (
+                COMPATIBLE,
+                COMPATIBLE["url"] + "/chat/completions",
+                {"choices": [{"message": {"content": "2"}}]},
+            ),
+        ):
+            with (
+                self.subTest(route=profile["name"]),
+                providers.use(profile),
+                patch.object(
+                    httpx, "post", return_value=httpx.Response(200, json=payload)
+                ) as post,
+            ):
+                question = "What is 2 + 2? Reply with the digit only."
+                answer = assistant.ask_editor(".", question, "prior", "sample")
+                self.assertEqual(answer, "2")
+                self.assertEqual(post.call_args.args[0], url)
+                body = post.call_args.kwargs["json"]
+                self.assertEqual(body["model"], profile["model"])
+                self.assertFalse(body["stream"])
+                system, user = body["messages"]
+                self.assertEqual(system["role"], "system")
+                self.assertIn("read-only", system["content"])
+                self.assertEqual(user["role"], "user")
+                self.assertEqual(
+                    json.loads(user["content"]),
+                    {"question": question, "previous": "prior", "context": "sample"},
+                )
+                if profile == LOCAL:
+                    self.assertIs(body["think"], False)
+                else:
+                    self.assertNotIn("think", body)
+                for invalid in ({"message": {"content": ""}}, {"choices": []}):
+                    post.return_value = httpx.Response(200, json=invalid)
+                    with self.assertRaises(RuntimeError):
+                        assistant.ask_editor(".", question, "")
+
+    def test_commit_prompt(self):
+        """Supply the complete staged diff to the selected model."""
+        diff = "diff --git a/color b/color\n@@ -1 +1 @@\n-red\n+blue\n"
+        with providers.use(LOCAL), patch.object(providers, "complete") as complete:
+            complete.return_value = "Change color"
+            result = assistant.commit_draft(
+                ".", diff, list(assistant.diff_pages(diff)), lambda _: None
+            )
+        self.assertEqual(result, "Change color")
+        profile, data, schema = complete.call_args.args
+        self.assertEqual(profile, LOCAL)
+        self.assertEqual(data["context"], diff)
+        self.assertIn("Git commit subject", data["question"])
+        self.assertIsNone(schema)
+
     def test_local_edit(self):
         """Use the editor schema without giving the server tools or credentials."""
         proposal = json.dumps({"summary": "Example", "edits": []})
@@ -35,6 +91,11 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(result, proposal)
             request = post.call_args.kwargs
             self.assertEqual(request["json"]["format"], assistant.EDIT_SCHEMA)
+            data = json.loads(request["json"]["messages"][1]["content"])
+            self.assertEqual(
+                data["context"], {"target": "file", "editable_text": "body"}
+            )
+            self.assertTrue(data["question"].endswith("User request: edit"))
             self.assertNotIn("tools", request["json"])
             self.assertEqual(request["headers"], {})
             self.assertFalse(request["follow_redirects"])

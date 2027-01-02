@@ -1,4 +1,4 @@
-# sublime-mcp
+# Studio Assistant
 
 AI development companion for the entire Sublime Ecosystem
 
@@ -11,10 +11,12 @@ and Sublime Merge. macOS and Linux setup is experimental.
 
 ## Text Assistant
 
-On Windows, the [WebView2 companion](assistant_ui/README.md) opens beside Sublime
-Text without adding editor groups. Choose **Text Assistant: Open Chat** in the
+The optional [desktop companion](assistant_ui/README.md) opens in a separate
+window on Windows, macOS and Linux (Ubuntu and Rocky Linux). Without the
+desktop build, chat opens in Sublime Text split views.
+Choose **Text Assistant: Open Chat** in the
 Command Palette or press **Ctrl+Alt+Space** to open it or
-attach the active selection. **Float** releases the window and **Dock** moves
+attach the active selection. On Windows, **Float** releases the window and **Dock** moves
 it back beside Sublime. Select **Edit** before using **Refactor**. Approve or
 skip each change. You can send another request before applying. Follow-ups
 use the approved version, while your editor still shows the original text.
@@ -33,9 +35,9 @@ settings before sending code that needs to stay local.
 ## Assistant Manager
 
 Open **Text Assistant: Manager** from the Sublime Text Command Palette, choose
-**Settings → Open Assistant Manager** in the Windows companion, or click
-**Manager** in the native Text or Merge assistant. On Windows the
-[WebView2 dashboard](assistant_ui/README.md) opens in a separate window.
+**Settings → Open Assistant Manager** in the desktop companion, or click
+**Manager** in the native Text or Merge assistant. The optional
+[dashboard](assistant_ui/README.md) opens in a separate window.
 Installations without the desktop build use the native manager.
 
 In **Providers**, choose a provider and model, then select **Save provider**.
@@ -75,7 +77,8 @@ outgoing context outside Local only mode. It can miss sensitive information
 or flag examples. Review attachments before sending. Environment variables take
 precedence for provider credentials. On Windows, **API Credentials → Set Key**
 saves a key for a built-in provider in Windows Credential Manager. Use **Edit Key**
-to replace or remove it. Compatible endpoints use only their own environment
+to replace or remove it. On macOS and Linux, **Details** shows which environment
+variable to set before launching Sublime. Compatible endpoints use only their own environment
 variable. Saved key values are never sent back to the dashboard.
 
 | Mode | What the assistant can do |
@@ -126,7 +129,8 @@ and responses may contain code. Unsent drafts stay in memory. Click
 **Local history · On** to disable storage and confirm deletion of the
 workspace's saved copy. Untitled buffers keep separate in-memory sessions.
 
-In Merge, use the AI button in the header and choose **Use provider**.
+In Merge Assistant, open **Assistant Manager** using the gear, then save a
+provider. In the native fallback, use the AI button and choose **Use provider**.
 
 - **Codex** is the initial default. It uses the CLI and read-only review tools.
 - **Ollama** lists models from the local server on port 11434. Start Ollama
@@ -153,7 +157,7 @@ In Merge, use the AI button in the header and choose **Use provider**.
 API keys stay out of the saved settings in `~/.sublime-assistant/provider.json`.
 Assistant sends the question, recent conversation and attached context to the
 selected service. For the HTTP providers, use a selection or Explain, Review
-or Refactor to supply code. These providers cannot call MCP tools. In Merge
+or Refactor to supply code. These providers cannot call MCP tools. In the native Merge fallback,
 tick **Git status** to include branch and modified filenames in chat.
 Commit drafts send the previewed staged changes. Edit proposals require
 valid JSON and still go through review and approval. A failed request never
@@ -231,6 +235,9 @@ The installer writes both Sublime packages under ~/Library/Application Support
 on macOS or the XDG configuration directory on Linux. Restart both apps and
 search the command palette for Assistant. macOS uses Control+Option+Space.
 If a system shortcut intercepts the keys, use the command palette.
+
+For the floating Text Assistant and Manager dashboard, follow the
+[macOS and Linux desktop setup](assistant_ui/README.md#macos-and-linux).
 Desktop apps need access to Git and any selected provider credentials.
 
 For portable installations, use Preferences > Browse Packages and copy the
@@ -282,7 +289,7 @@ back manually if needed. Backups persist until you remove them. List refs with
 
 | Location | Purpose |
 | --- | --- |
-| [`assistant_ui/`](assistant_ui/README.md) | React assistant, Windows host, offline demo and browser tests |
+| [`assistant_ui/`](assistant_ui/README.md) | React assistant and manager, desktop hosts, offline demo and UI tests |
 | `plugins/sublime_text/` | Sublime Text bridge and chat plugin copied during setup |
 | `sublime_mcp/` | MCP server, read-only review server, providers, workspace tools and Merge modules |
 | `scripts/` | Installer, packaging, native UI capture and integration checks |
@@ -296,7 +303,7 @@ Python package. The installer generates Merge commands and shortcuts.
 
 Run `python scripts/build_release.py` for a source ZIP. The archives include
 the UI sources and lockfile. Follow the [desktop setup](assistant_ui/README.md)
-to build the optional Windows companion after extraction. To include offline
+to build the optional desktop companion after extraction. To include offline
 dependencies, prepare the Windows x64 wheels as described above and run
 `python scripts/build_release.py --wheelhouse wheelhouse`.
 
@@ -418,13 +425,39 @@ applies only approved literal replacements in one Sublime Text command.
 It never invokes Save, Git staging or commit. Your editor's auto-save
 preferences still apply.
 
-In Merge, open a trusted Git checkout first. The shortcut starts a floating
+### Merge Assistant
+
+Open a trusted checkout in Sublime Merge. With the [desktop UI](assistant_ui/README.md)
+built, **Ctrl+Alt+Space** opens **Branch**. To add the new menu entries to an
+existing installation, run `Update-Merge-Assistant.cmd` on Windows or
+`.venv/bin/python scripts/install_assistant.py update-merge` on macOS or Linux.
+
+- Right-click a branch and choose **Assistant: Inspect Branch** to compare it
+  with the current checkout without switching. Click either commit count to
+  see up to 30 commits unique to that side. The panel shows conflicts, active
+  Git operations and staged, unstaged and untracked files. It refreshes from
+  local refs automatically or with F5. Fetch in Merge to update remote refs.
+- Open **Merge conflicts** to see unresolved files in this checkout. Select
+  a file to preview both sides of each conflict and the line where it starts.
+  The preview reads saved files locally. **Open in Merge** returns to the
+  repository for resolution and staging. The list refreshes as you work.
+- Stage files or hunks in Merge. Open the arrow beside **Commit** and choose
+  **Assistant: Draft Commit Message**, or open **Commit draft** in the panel.
+  Check the diff and provider before choosing **Generate draft**. Large diffs
+  are sent in pages. The assistant rechecks the staged changes before sending.
+  Edit the message, choose **Copy message**, then focus Merge, press **Ctrl+9**
+  (**Cmd+9** on macOS) and paste. The assistant never commits. Uncopied edits
+  stay in the window until you close it.
+
+### Native Merge fallback
+
+Without the desktop UI, the shortcut starts a floating
 window. Ask uses the checkout as context. Status, Diff, Staged and Log
 run locally. Safe pull requires confirmation and the running Text bridge.
 It fetches origin and uses the existing safe_checkout checks and recovery
 ref. It can set an upstream if none exists. Close the window to reset chat.
 
-### Merge companion tools
+#### Native companion tools
 
 Close and reopen the companion after updating. The badge refreshes on launch
 and after actions. Green means clean and synchronized, amber means pending
@@ -482,10 +515,34 @@ python -m pylint assistant.py server.py plugins/sublime_text/StudioAssistant.py 
 python -m unittest discover
 ```
 
-Run `python -m black .` to apply formatting. CI tests clean installs on
-Windows, Linux and macOS with Python 3.11 through 3.14 on pull requests
+The [assistant workflow](.github/workflows/assistants.yml) runs on pushes,
+pull requests and manual dispatch. It runs Python tests, builds and tests the
+React pages, then opens both desktop windows with offline data on Ubuntu 24.04,
+Rocky Linux 9 (container), macOS and Windows. Linux uses offscreen Qt.
+It does not require Sublime, provider accounts or API keys.
+
+Run `python -m black .` to apply formatting. CI also tests clean installs on
+Windows, Ubuntu and macOS with Python 3.11 through 3.14 on pull requests
 and pushes to main. Formatting and lint checks run on Python 3.13. Pylint requires at least 9.5/10
 and fails on errors or fatal diagnostics regardless of score.
+
+## Live provider checks
+
+The [provider workflow](.github/workflows/provider-vm.yml) runs synthetic prompts
+against Ollama and its OpenAI-compatible route for each model. The required
+integration step checks discovery, chat responses, the edit schema and draft
+delivery. Offline tests also check the prompts, endpoints and response parsing.
+
+The quality step scores the same replies without asking the model again.
+Wrong arithmetic, an incorrect replacement or a draft missing the expected
+color appears in the job summary as a **MISS** and produces a warning.
+Transport errors and malformed responses still fail the job.
+
+With Ollama running and the model installed, run both checks locally with
+`python -m scripts.check_providers llama3.2:1b`. Exit code 0 means both passed.
+Exit code 3 means the integration worked and at least one quality check missed.
+To inspect the synthetic replies, add `--save-replies replies.json` and then
+run `python -m scripts.check_providers llama3.2:1b --score-replies replies.json`.
 
 ## Protecting private data
 
@@ -510,12 +567,21 @@ pull requests. CI runs after upload, so check sensitive changes locally first.
 
 ## Building the Text package
 
-Run `python -m scripts.build_package` from the checkout to build
-`build/StudioAssistant.sublime-package`. This archive contains the Text
-frontend and platform keymaps. To use it with an existing trusted backend,
-put the archive in Installed Packages and run **Text Assistant: Connect Backend**.
-Select the checkout containing `assistant.py` and its prepared `.venv`.
-Use either the loose Text plugin installed by the setup script or the packed
-frontend, since loose files override archived ones. For a complete first
-installation, use the source or Windows distribution and its normal installer.
-The package build does not publish a release or submit to Package Control.
+Build the [desktop pages](assistant_ui/README.md) first. Run
+`python -m scripts.build_package` to create `build/StudioAssistant.sublime-package`.
+This is a local preview until the public channel accepts a submission.
+Place the archive in Sublime Text's Installed Packages folder in a clean
+profile. Loose plugin files override the archive.
+
+Choose **Text Assistant: Set Up** in the Command Palette to create a private
+backend from the bundled sources or connect a trusted existing installation.
+Merge menus and the MCP editor bridge are separate opt-in steps.
+See the [package guide](package_control/README.md) and
+[release checklist](docs/package-control.md).
+
+## License
+
+StudioAssistant is distributed under the [MIT License](LICENSE).
+The desktop package includes third-party notices for its bundled UI dependencies.
+See the [dependency review](docs/dependency-licenses.md) for the separate
+Python, platform and offline distribution terms.

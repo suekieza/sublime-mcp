@@ -124,6 +124,7 @@ try {
     let first = true;
     let previous;
     window.sent = [];
+    window.sendDockState = (docked) => resolve({ docked });
     window.pywebview = {
       api: {
         receive() {
@@ -175,6 +176,11 @@ try {
   assert.equal(await page.title(), "Text Assistant");
   assert.equal(await page.locator("h1").innerText(), "Text Assistant");
   assert.equal(await editor.getAttribute("spellcheck"), "true");
+  assert.equal(await page.locator("nav .dock").count(), 0);
+  await page.evaluate(() => window.sendDockState(false));
+  await button("Dock").waitFor();
+  await page.evaluate(() => window.sendDockState(true));
+  await button("Float").waitFor();
   await editor.fill("A change for another file");
   await click("Settings");
   assert.equal(await button("Help").getAttribute("title"), "Open README.md on GitHub");

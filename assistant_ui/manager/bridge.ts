@@ -14,6 +14,7 @@ export type Settings = {
   direct: string[];
   efforts: string[];
   credentials: Keys;
+  canStoreKeys: boolean;
 };
 export type Diagnostics = {
   text: string;

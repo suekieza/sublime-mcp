@@ -36,7 +36,8 @@ const templates = [
 function App({ api }: { api: Bridge }) {
   const [state, setState] = useState<EditorState>();
   const [draft, setDraft] = useState("");
-  const [docked, setDocked] = useState(false);
+  // Only the Windows host sends docking state.
+  const [docked, setDocked] = useState<boolean>();
   const [modal, setModal] = useState("");
   const [compact, setCompact] = useState(false);
   const [enter, setEnter] = useState(false);
@@ -162,14 +163,16 @@ function App({ api }: { api: Bridge }) {
           <button aria-pressed={s.history} disabled={locked} onClick={() => run("History")}>
             History
           </button>
-          <button
-            className="dock"
-            title={docked ? "Float window" : "Dock beside Sublime"}
-            onClick={() => run("ToggleDock")}
-          >
-            <PanelRight />
-            {docked ? "Float" : "Dock"}
-          </button>
+          {docked !== undefined && (
+            <button
+              className="dock"
+              title={docked ? "Float window" : "Dock beside Sublime"}
+              onClick={() => run("ToggleDock")}
+            >
+              <PanelRight />
+              {docked ? "Float" : "Dock"}
+            </button>
+          )}
         </nav>
         {s.history ? (
           <div className="history">
@@ -486,14 +489,16 @@ function App({ api }: { api: Bridge }) {
                 >
                   Copy latest reply
                 </button>
-                <button
-                  onClick={() => {
-                    setModal("");
-                    run("ToggleDock");
-                  }}
-                >
-                  {docked ? "Float window" : "Dock beside Sublime"}
-                </button>
+                {docked !== undefined && (
+                  <button
+                    onClick={() => {
+                      setModal("");
+                      run("ToggleDock");
+                    }}
+                  >
+                    {docked ? "Float window" : "Dock beside Sublime"}
+                  </button>
+                )}
               </>
             )}
             {modal === "Prompt templates" &&
