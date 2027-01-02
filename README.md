@@ -526,6 +526,24 @@ Windows, Ubuntu and macOS with Python 3.11 through 3.14 on pull requests
 and pushes to main. Formatting and lint checks run on Python 3.13. Pylint requires at least 9.5/10
 and fails on errors or fatal diagnostics regardless of score.
 
+## Live provider checks
+
+The [provider workflow](.github/workflows/provider-vm.yml) runs synthetic prompts
+against Ollama and its OpenAI-compatible route for each model. The required
+integration step checks discovery, chat responses, the edit schema and draft
+delivery. Offline tests also check the prompts, endpoints and response parsing.
+
+The quality step scores the same replies without asking the model again.
+Wrong arithmetic, an incorrect replacement or a draft missing the expected
+color appears in the job summary as a **MISS** and produces a warning.
+Transport errors and malformed responses still fail the job.
+
+With Ollama running and the model installed, run both checks locally with
+`python -m scripts.check_providers llama3.2:1b`. Exit code 0 means both passed.
+Exit code 3 means the integration worked and at least one quality check missed.
+To inspect the synthetic replies, add `--save-replies replies.json` and then
+run `python -m scripts.check_providers llama3.2:1b --score-replies replies.json`.
+
 ## Protecting private data
 
 Keep local credentials and logs out of commits. Share the release ZIPs
